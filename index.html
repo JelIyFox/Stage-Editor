@@ -82,7 +82,8 @@ pre{background:#0b0c10;border-radius:8px;padding:8px;overflow:auto;font-size:11p
 <input type="file" id="fSnd" accept="audio/*,.ogg" multiple hidden>
 <input type="file" id="fProj" hidden>
 <input type="file" id="fLib" hidden>
-<input type="file" id="fCv" accept=".json,.xml,text/xml,application/json,text/plain" hidden>
+<input type="file" id="fCv" accept=".json,.xml,.hx,.hxc,text/xml,application/json,text/plain" multiple hidden>
+<input type="file" id="fAnim" accept=".json,.png,.webp,image/png,application/json" multiple hidden>
 <input type="file" id="fCvImg" accept="image/*,.xml,text/xml" multiple hidden>
 <datalist id="dlSnd"></datalist>
 
@@ -230,9 +231,9 @@ function drawObj(o){
   for(const jx of ti.x?[-1,0,1]:[0])for(const jy of ti.y?[-1,0,1]:[0])drawObj1(o,(jx-kx)*Wx,(jy-ky)*Wy,(!playing&&(jx||jy))?.3:1);
 }
 function drawObj1(o,ox,oy,gal){
-  const s=ev(o);const ghost=!s.vis;if(ghost&&playing)return;const d=dim(o),w=d.w*o.sx,h=d.h*o.sy;
+  const s=ev(o);const ghost=!s.vis;if(ghost&&playing)return;const d=dim(o),w=d.w*o.sx,h=d.h*o.sy;const cso=o.cs?[(d.w-w)/2,(d.h-h)/2]:[0,0];
   ctx.save();ctx.globalAlpha=(ghost?.12:clamp(s.a,0,1))*gal;ctx.globalCompositeOperation=BLEND[o.blend]||'source-over';
-  ctx.translate(s.x+ox+w/2,s.y+oy+h/2);ctx.rotate(s.ang*Math.PI/180);ctx.scale(s.sm,s.sm);ctx.translate(-w/2,-h/2);
+  ctx.translate(s.x+ox+w/2+cso[0],s.y+oy+h/2+cso[1]);ctx.rotate(s.ang*Math.PI/180);ctx.scale(s.sm,s.sm);ctx.translate(-w/2,-h/2);
   if(o.flipX){ctx.translate(w,0);ctx.scale(-1,1);}
   ctx.imageSmoothingEnabled=!!o.aa;
   if(o.type==='rect'){ctx.fillStyle='#'+String(o.color).replace('#','');ctx.fillRect(0,0,w,h);}
@@ -313,6 +314,7 @@ const objOpts=()=>[['','— выбрать объект —'],...P.objects.map(o
 
 function resolve(t){
   if(t==='cv')return CV;
+  if(t.startsWith('anim:'))return ANIMS[t.slice(5)];
   if(t.startsWith('acl:'))return ACTLIB.find(x=>String(x.id)===t.slice(4));
   if(t==='obj')return selObj();if(t==='stage')return P.stage;if(t==='proj')return P;
   if(t.startsWith('ev:'))return evById(t.slice(3));
@@ -760,7 +762,7 @@ function objCreate(o,tag,x,y){
     const da=o.anims.find(a=>a.name===o.defAnim)||o.anims[0];L.push(`\tobjectPlayAnimation(${t}, ${q(da.name)}, true)`);}
   else L.push(`\tmakeLuaSprite(${t}, ${q(imgPath(o.image))}, ${N(x)}, ${N(y)})`);
   if(o.scrollX!==1||o.scrollY!==1)L.push(`\tsetScrollFactor(${t}, ${N(o.scrollX)}, ${N(o.scrollY)})`);
-  if(o.sx!==1||o.sy!==1)L.push(`\tscaleObject(${t}, ${N(o.sx)}, ${N(o.sy)}, true)`);
+  if(o.sx!==1||o.sy!==1)L.push(`\tscaleObject(${t}, ${N(o.sx)}, ${N(o.sy)}, ${o.cs?'false':'true'})`);
   if(o.alpha!==1)L.push(`\tsetProperty(${q(tag+'.alpha')}, ${N(o.alpha)})`);
   if(o.angle)L.push(`\tsetProperty(${q(tag+'.angle')}, ${N(o.angle)})`);
   if(o.flipX)L.push(`\tsetProperty(${q(tag+'.flipX')}, true)`);
@@ -975,7 +977,7 @@ Object.assign(ACT,{
   cvFile(){$('#fCv').value='';$('#fCv').click();},
   cvImgs(){$('#fCvImg').value='';$('#fCvImg').click();},
   cvRun(){cvRun();},
-  cvRelink(){cvRelink();},
+  cvRelink(){cvRelinkAll();},
   cvAuto(){cvAutoImages().catch(e=>toast('Ошибка: '+(e&&e.message||e)));},
   cvStages(){cvListStages();},
   cvPick(d){cvPickStage(d.p);},
@@ -985,15 +987,16 @@ Object.assign(ACT,{
 });
 
 /* ================= конвертер локаций: V-Slice и Codename → Psych ================= */
-const CV={file:'',text:'',fmt:'',mode:'replace',sizes:{bf:[439,785],dad:[471,785],gf:[703,657]},off:{bf:[0,0],dad:[0,0],gf:[0,0]},chImg:{bf:'',dad:'',gf:''},scl:{bf:1,dad:1,gf:1},raw:null,report:[]};
+const CV={file:'',text:'',fmt:'',mode:'replace',sizes:{bf:[439,785],dad:[471,785],gf:[703,657]},off:{bf:[0,0],dad:[0,0],gf:[0,0]},chImg:{bf:'',dad:'',gf:''},scl:{bf:1,dad:1,gf:1},raw:null,hx:'',hxName:'',pj:null,report:[]};
 function cvIdleSize(img){const c=IMG[img];if(!c||!c.list.length)return null;const f=c.list.find(f=>/idle|dance/i.test(f.n))||c.list[0];return[Math.round(f.fw),Math.round(f.fh)];}
 function cvSizes(){const r={},notes=[];['bf','dad','gf'].forEach(k=>{let z=CV.chImg[k]?cvIdleSize(CV.chImg[k]):null;const sc=+CV.scl[k]>0?+CV.scl[k]:1;if(z)z=[Math.round(z[0]*sc),Math.round(z[1]*sc)];r[k]=z||CV.sizes[k];if(z)notes.push(CH[k].n+': размер кадра '+z[0]+'×'+z[1]+' (атлас '+CV.chImg[k]+(sc!==1?', scale '+sc:'')+')');});return{sizes:r,notes};}
 const hex6=c=>String(c||'FFFFFF').replace(/^#|^0x/i,'').toUpperCase().padStart(6,'0').slice(-6);
 const relOf=a=>String(a||'').replace(/\\/g,'/').replace(/^[A-Za-z0-9_\-]+:/,'').replace(/^\/+/,'').replace(/\.(png|jpe?g|webp|gif)$/i,'');
 const baseOf=a=>relOf(a).split('/').pop();
 function findImage(base){const b=cleanName(String(base||'')).toLowerCase();return Object.keys(P.images).find(k=>noExt(k).toLowerCase()===b)||'';}
-function cvDetect(text){
+function cvDetect(text,name){
   const t=String(text||'').replace(/^\uFEFF/,'').trim();
+  if(/\.hxc?$/i.test(name||'')||(t[0]!=='{'&&t[0]!=='<'&&/function\s+\w+\s*\(/.test(t)))return'hscript';
   if(t[0]==='<')return /<stage[\s>]/i.test(t)?'codename':'';
   try{const j=JSON.parse(t);if(j&&Array.isArray(j.props))return'vslice';if(j&&(j.boyfriend||j.opponent))return'psych';}catch(e){}
   return'';
@@ -1074,7 +1077,7 @@ function cvBuild(norm,append,notes,missing){
   const uniq=b=>{b=String(b||'obj').replace(/[^A-Za-z0-9_]/g,'_')||'obj';if(/^\d/.test(b))b='o'+b;let t=b,k=2;while(used.has(t))t=b+'_'+(k++);used.add(t);return t;};
   let matched=0;
   norm.items.forEach(it=>{
-    const o=newObj({tag:uniq(it.name),type:it.solid?'rect':'image',x:R(it.x,2),y:R(it.y,2),sx:it.solid?1:it.sx,sy:it.solid?1:it.sy,scrollX:it.scrollX,scrollY:it.scrollY,alpha:it.alpha,angle:it.angle,flipX:!!it.flipX,aa:it.aa!==false,front:!!it.front,blend:BL[String(it.blend||'').toLowerCase()]||'normal'});
+    const o=newObj({tag:uniq(it.name),type:it.solid?'rect':'image',x:R(it.x,2),y:R(it.y,2),sx:it.solid?1:it.sx,sy:it.solid?1:it.sy,scrollX:it.scrollX,scrollY:it.scrollY,alpha:it.alpha,angle:it.angle,flipX:!!it.flipX,aa:it.aa!==false,front:!!it.front,blend:BL[String(it.blend||'').toLowerCase()]||'normal',cs:!!it.cs,visible:it.vis!==false});
     if(it.solid){o.color=it.color;o.w=Math.max(1,Math.round(it.sx));o.h=Math.max(1,Math.round(it.sy));}
     else{
       o.srcAsset=it.base;o.srcRel=it.rel||it.base;const k=findImage(it.base);if(k){o.image=k;matched++;}else if(it.base)missing.add(it.base);
@@ -1098,31 +1101,36 @@ async function cvRun(){
   try{await cvRun0();}catch(e){CV.report=['❌ Ошибка конвертации: '+(e&&e.message||e)];renderPanel();toast('Ошибка: '+(e&&e.message||e));}
 }
 async function cvRun0(){
-  if(!CV.text)return toast('Сначала выбери файл локации');
+  if(!CV.text&&!CV.hx&&!CV.pj)return toast('Сначала выбери файл локации');
   const notes=[],missing=new Set();let norm;
   try{
     if(CV.fmt==='vslice'){const z=cvSizes();z.notes.forEach(n=>notes.push(n));norm=parseVSlice(JSON.parse(CV.text.replace(/^\uFEFF/,'')),notes,z.sizes);}
     else if(CV.fmt==='codename')norm=parseCodename(CV.text,notes);
+    else if(CV.fmt==='hscript')norm=cvParseHx(CV.hx,notes);
+    else if(CV.fmt==='psych'){if(!CV.pj)return toast('Не удалось прочитать json');applyPsychJson(P.stage,CV.pj);commit();invalidate();CV.report=['Настройки сцены из Psych json применены: зум, позиции персонажей, камера.'];renderPanel();return toast('Настройки сцены применены');}
     else return toast('Формат не распознан');
   }catch(e){return toast('Ошибка разбора: '+e.message);}
   const append=CV.mode==='append';
   const r=cvBuild(norm,append,notes,missing);
-  if(append){r.objs.forEach(o=>P.objects.push(o));r.evs.forEach(e=>P.events.push(e));}
+  if(append){r.objs.forEach(o=>P.objects.push(o));r.evs.forEach(e=>P.events.push(e));if(norm.lua)P.lua.push(norm.lua);}
   else{
-    P.objects=r.objs;P.events=r.evs;P.lua=[];
-    const S=P.stage;S.zoom=norm.zoom||1;S.hideGF=!norm.chars.gf;
+    P.objects=r.objs;P.events=r.evs;P.lua=norm.lua?[norm.lua]:[];
+    const S=P.stage;if(norm.fmt==='hscript'){if(CV.pj)applyPsychJson(S,CV.pj);}else{S.zoom=norm.zoom||1;S.hideGF=!norm.chars.gf;}
     const cm={bf:'camBF',dad:'camDad',gf:'camGF'};
     ['bf','dad','gf'].forEach(k=>{const c=norm.chars[k];if(!c)return;S[k]=[R(c.x,1),R(c.y,1)];S[cm[k]]=[R(c.cx,1),R(c.cy,1)];if(norm.fmt==='vslice'){S.cs=S.cs||{};S.cs[k]=cvSizes().sizes[k].slice();}});
     CV.raw=norm.fmt==='vslice'?Object.fromEntries(Object.entries(norm.chars).map(([k,c])=>[k,[c.fx,c.fy]])):null;
     if(norm.name)P.name=slug(norm.name);
   }
+  let animRep=[];try{animRep=await cvAnimateLink();}catch(e){notes.push('Спрайтмап: '+(e&&e.message||e));}
   SEL=null;commit();resetSim();fit();
-  const rep=['Готово: '+r.objs.length+' объектов, '+r.evs.length+' событий анимации ('+({vslice:'V-Slice',codename:'Codename'}[norm.fmt])+' → Psych 0.7.3). Картинок привязано: '+r.matched+'.'];
-  if(missing.size)rep.push('⚠ Нет картинок: '+[...missing].join(', ')+'. Добавь их кнопкой «Картинки и атласы» (PNG + XML), они привяжутся сами.');
+  const rep=['Готово: '+r.objs.length+' объектов, '+r.evs.length+' событий анимации ('+({vslice:'V-Slice',codename:'Codename',hscript:'hscript .hx'}[norm.fmt])+' → Psych 0.7.3). Картинок привязано: '+r.matched+'.'];
+  const stillMiss=[...new Set(P.objects.filter(o=>o.type==='image'&&!o.image&&o.srcAsset).map(o=>o.srcAsset))];
+  animRep.forEach(x=>rep.push(x));
+  if(stillMiss.length)rep.push('⚠ Нет картинок: '+stillMiss.join(', ')+'. Добавь их кнопкой «Картинки и атласы» (PNG + XML) или спрайтмап, они привяжутся сами.');
   notes.forEach(n=>rep.push('⚠ '+n));
-  const S2=P.stage;if(norm.chars){rep.push('Персонажи (bf / dad / gf), позиции в Psych: '+['bf','dad','gf'].map(k=>norm.chars[k]?k+' '+Math.round(S2[k][0])+','+Math.round(S2[k][1]):k+' нет в файле').join(' · '));}
+  const S2=P.stage;if(norm.chars&&norm.fmt!=='hscript'){rep.push('Персонажи (bf / dad / gf), позиции в Psych: '+['bf','dad','gf'].map(k=>norm.chars[k]?k+' '+Math.round(S2[k][0])+','+Math.round(S2[k][1]):k+' нет в файле').join(' · '));}
   CV.report=rep;renderPanel();toast('Конвертация завершена: объектов '+r.objs.length);
-  if(missing.size){try{await cvAutoImages();}catch(e){CV.report.push('⚠ Автозагрузка картинок: '+(e&&e.message||e));renderPanel();}}
+  if(stillMiss.length){try{await cvAutoImages();}catch(e){CV.report.push('⚠ Автозагрузка картинок: '+(e&&e.message||e));renderPanel();}}
 }
 async function loadAssets(files){
   const list=[...files],xmls=list.filter(f=>/\.xml$/i.test(f.name)),imgs=list.filter(f=>/\.(png|jpe?g|webp|gif)$/i.test(f.name));let n=0;
@@ -1158,22 +1166,49 @@ async function cvAutoImages(){
     o.image=done[path];n++;
     const ci=IMG[o.image];if(o.autoAnim&&ci&&ci.prefixes.length&&!o.anims.length){o.animated=true;o.anims=ci.prefixes.slice(0,40).map(mkAnim);delete o.autoAnim;}
   }
+  let animRep2=[];
+  const unl=P.objects.filter(o=>o.type==='image'&&!o.image&&o.srcAsset);
+  if(unl.length){
+    const dirs=all.filter(f=>/(^|\/)animation\.json$/i.test(f)),loaded=new Set();
+    for(const o of unl){
+      const rel=String(o.srcRel||o.srcAsset).toLowerCase(),b=String(o.srcAsset).toLowerCase();
+      const d=dirs.find(f=>{const dir=f.replace(/\/[^/]*$/,'').toLowerCase();return dir===(base+'images/'+rel).toLowerCase()||dir.endsWith('/'+rel)||dir.split('/').pop()===b;});
+      if(!d||loaded.has(d))continue;loaded.add(d);
+      const dir=d.replace(/\/[^/]*$/,'')+'/',files=all.filter(f=>f.startsWith(dir)&&!f.slice(dir.length).includes('/'));
+      let animText='';const maps=[];
+      for(const jf of files.filter(f=>/\.json$/i.test(f))){
+        const t=b64Text((await fp.readFile({tree:TARGET.tree,path:jf})).data);let jo=null;try{jo=JSON.parse(t.replace(/^\uFEFF/,''));}catch(e){continue;}
+        if(jo&&jo.AN)animText=t;
+        else if(jo&&jo.ATLAS){const im=((jo.meta&&jo.meta.image)||jf.split('/').pop().replace(/\.json$/i,'.png')).toLowerCase();const pf=files.find(f=>f.split('/').pop().toLowerCase()===im);if(pf){const pr=await fp.readFile({tree:TARGET.tree,path:pf});maps.push({json:t,png:'data:'+mimeOf(pf)+';base64,'+pr.data});}}
+      }
+      if(animText&&maps.length){try{await animLoadData(animText,maps,dir.replace(/\/$/,'').split('/').pop());}catch(e){animRep2.push('⚠ Спрайтмап '+dir+': '+(e&&e.message||e));}}
+    }
+    try{animRep2=animRep2.concat(await cvAnimateLink());}catch(e){animRep2.push('⚠ Спрайтмап: '+(e&&e.message||e));}
+  }
   commit();invalidate();
   CV.report=(CV.report||[]).filter(x=>!/^⚠ Нет картинок|^ℹ Чтобы картинки/.test(x)).concat(['✅ Подгружено картинок из папки мода: '+n+' (файлов в images/: '+imgs.length+')']);
-  if(nf.size)CV.report.push('⚠ В папке images/ не найдены: '+[...nf].join(', '));
+  animRep2.forEach(x=>CV.report.push(x));
+  const nf2=[...new Set(P.objects.filter(o=>o.type==='image'&&!o.image&&o.srcAsset).map(o=>o.srcRel||o.srcAsset))];
+  if(nf2.length)CV.report.push('⚠ В папке images/ не найдены: '+nf2.join(', '));
   renderPanel();toast('Картинок из папки: '+n);return n;
 }
 async function cvListStages(){
   const fp=isNative()?plug('FolderPicker'):null;if(!fp||!TARGET)return toast('Сначала выбери папку мода');
   const base=modBase();let out=[];
-  for(const d of ['stages','data/stages','data']){try{const r=await fp.listFiles({tree:TARGET.tree,path:base+d,depth:d==='data'?1:3});out=out.concat((r.files||[]).filter(f=>/\.(json|xml)$/i.test(f)));}catch(e){}}
-  CV.stageList=[...new Set(out)];renderPanel();toast(CV.stageList.length?'Локаций найдено: '+CV.stageList.length:'В папке мода нет локаций (stages/, data/stages/)');
+  for(const d of ['stages','data/stages','scripts/stages','data']){try{const r=await fp.listFiles({tree:TARGET.tree,path:base+d,depth:d==='data'?1:3});out=out.concat((r.files||[]).filter(f=>/\.(json|xml|hxc?)$/i.test(f)));}catch(e){}}
+  out=[...new Set(out)];const hxs=new Set(out.filter(f=>/\.hxc?$/i.test(f)).map(f=>f.replace(/\.hxc?$/i,'').toLowerCase()));CV.stageList=out.filter(f=>!(/\.json$/i.test(f)&&hxs.has(f.replace(/\.json$/i,'').toLowerCase())));renderPanel();toast(CV.stageList.length?'Локаций найдено: '+CV.stageList.length:'В папке мода нет локаций (stages/, data/stages/)');
 }
 async function cvPickStage(path){
-  const fp=plug('FolderPicker');try{const r=await fp.readFile({tree:TARGET.tree,path});CV.file=path.split('/').pop();CV.text=b64Text(r.data);CV.fmt=cvDetect(CV.text);CV.report=[];
-    if(!CV.fmt){renderPanel();return toast('Формат не распознан (нужен V-Slice .json или Codename .xml)');}
-    if(CV.fmt==='psych'){renderPanel();return toast('Это уже Psych-локация, конвертация не нужна');}
-    await cvRun();}catch(e){toast('Не удалось прочитать: '+(e&&e.message||e));}
+  const fp=plug('FolderPicker');
+  try{
+    CV.hx='';CV.hxName='';CV.pj=null;CV.text='';CV.report=[];CV.file=path.split('/').pop();
+    const r=await fp.readFile({tree:TARGET.tree,path});cvAddText(path.split('/').pop(),b64Text(r.data));
+    if(CV.hx){try{const jr=await fp.readFile({tree:TARGET.tree,path:path.replace(/\.hxc?$/i,'.json')});cvAddText('x.json',b64Text(jr.data));}catch(e){}}
+    cvFinish();
+    if(!CV.fmt){renderPanel();return toast('Формат не распознан (нужен V-Slice .json, Codename .xml или .hx)');}
+    if(CV.fmt==='psych'){renderPanel();return toast('Это Psych json: нажми «Конвертировать», чтобы применить настройки сцены');}
+    await cvRun();
+  }catch(e){toast('Не удалось прочитать: '+(e&&e.message||e));}
 }
 function cvRelink(){
   let n=0;
@@ -1182,8 +1217,8 @@ function cvRelink(){
   commit();invalidate();CV.report=(CV.report||[]).concat(['Привязано картинок: '+n]);renderPanel();toast('Привязано картинок: '+n);
 }
 function tabImport(){
-  const T='cv',fn={vslice:'V-Slice (JSON)',codename:'Codename Engine (XML)',psych:'Psych Engine (уже готов, конвертация не нужна)'};
-  let h=`<div class="grp"><h3>🔄 Конвертер локаций → Psych Engine</h3><div class="hint">Поддерживается: V-Slice (stage .json) и Codename Engine (stage .xml). Картинки и XML-атласы можно добавить до или после конвертации: они привязываются по имени файла.</div>
+  const T='cv',fn={vslice:'V-Slice (JSON)',codename:'Codename Engine (XML)',psych:'Psych Engine json (применить настройки сцены)',hscript:'hscript (.hx) + Psych json'};
+  let h=`<div class="grp"><h3>🔄 Конвертер локаций → Psych Engine</h3><div class="hint">Поддерживается: V-Slice (stage .json), Codename Engine (stage .xml) и локации на hscript (.hx, можно выбрать вместе с её .json). Картинки и XML-атласы можно добавить до или после конвертации: они привязываются по имени файла.</div>
   <div class="row"><button class="pri" data-a="cvFile">📂 Файл локации</button><button data-a="cvImgs">🖼 Картинки и атласы</button></div>`;
   h+=CV.file?`<div class="hint">Файл: <b>${esc(CV.file)}</b> · формат: <b>${CV.fmt?fn[CV.fmt]:'не распознан'}</b> · картинок в проекте: ${Object.keys(P.images).length}</div>`:`<div class="hint">Файл не выбран.</div>`;
   h+=`<div class="grp"><h3>📁 Папка мода</h3>`;
@@ -1196,12 +1231,787 @@ function tabImport(){
   h+=`</div>`;
   h+=selF(T,'mode',CV.mode,[['replace','заменить текущую сцену'],['append','добавить к текущей сцене']],'Как применить');
   if(CV.fmt==='vslice')h+=`<div class="hint">V-Slice ставит персонажей по «ногам», Psych по левому верхнему углу. Для пересчёта нужен размер кадра персонажа (по умолчанию как у стандартной сцены).</div>`+['bf','dad','gf'].map(k=>{const z=CV.chImg[k]?cvIdleSize(CV.chImg[k]):null;return`<div class="grp"><b>${CH[k].n}</b>${selF(T,'chImg.'+k,CV.chImg[k],[['','— размер вручную —'],...Object.keys(P.images)],'Атлас персонажа (idle) для точного размера',1)}${z?`<div class="hint">Размер кадра из атласа: ${z[0]}×${z[1]}</div>`:`<div class="two">${num(T,'sizes.'+k+'.0',CV.sizes[k][0],'ширина кадра')}${num(T,'sizes.'+k+'.1',CV.sizes[k][1],'высота кадра')}</div>`}${z?num(T,'scl.'+k,CV.scl[k],'scale персонажа (из его json)',.05):''}<div class="two">${num(T,'off.'+k+'.0',CV.off[k][0],'position X из json персонажа')}${num(T,'off.'+k+'.1',CV.off[k][1],'position Y из json персонажа')}</div></div>`;}).join('');
-  h+=`<div class="row"><button class="pri" data-a="cvRun" ${CV.fmt==='vslice'||CV.fmt==='codename'?'':'disabled'}>Конвертировать</button><button data-a="cvRelink">🔗 Привязать картинки</button></div>${CV.fmt==='vslice'?`<div class="row"><button data-a="cvRecalc" ${CV.raw?'':'disabled'}>🔁 Пересчитать позиции (после смены размеров)</button></div>`:''}</div>`;
+  h+=`<div class="row"><button class="pri" data-a="cvRun" ${CV.fmt?'':'disabled'}>Конвертировать</button><button data-a="cvRelink">🔗 Привязать картинки</button></div>${CV.fmt==='vslice'?`<div class="row"><button data-a="cvRecalc" ${CV.raw?'':'disabled'}>🔁 Пересчитать позиции (после смены размеров)</button></div>`:''}</div>`;
+  h+=animUI();
   if(CV.report&&CV.report.length)h+=`<div class="grp"><h3>Отчёт</h3>${CV.report.map(x=>`<div class="${x[0]==='⚠'?'warn':'hint'}">${esc(x)}</div>`).join('')}</div>`;
   return h;
 }
-$('#fCv').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;const t=await readFile(f,'text');CV.file=f.name;CV.text=t;CV.fmt=cvDetect(t);CV.report=[];renderPanel();toast(CV.fmt?'Формат распознан':'Формат не распознан');});
-$('#fCvImg').addEventListener('change',async e=>{if(!e.target.files.length)return;const n=await loadAssets(e.target.files);toast('Картинок добавлено: '+n);cvRelink();});
+$('#fCv').addEventListener('change',async e=>{const fl=[...e.target.files];if(!fl.length)return;await cvLoadFiles(fl);});
+$('#fCvImg').addEventListener('change',async e=>{if(!e.target.files.length)return;const n=await loadAssets(e.target.files);toast('Картинок добавлено: '+n);cvRelinkAll();});
+
+/* ================= спрайтмапы Adobe Animate (BTA): загрузка и «запекание» в PNG + Sparrow XML ================= */
+const ANIMS={};
+const mulM=(P,L)=>[P[0]*L[0]+P[2]*L[1],P[1]*L[0]+P[3]*L[1],P[0]*L[2]+P[2]*L[3],P[1]*L[2]+P[3]*L[3],P[0]*L[4]+P[2]*L[5]+P[4],P[1]*L[4]+P[3]*L[5]+P[5]];
+const mxOf=o=>{if(Array.isArray(o.MX)&&o.MX.length>=6)return o.MX;const m=o.M3D;if(Array.isArray(m)&&m.length>=16)return[m[0],m[1],m[4],m[5],m[12],m[13]];return[1,0,0,1,0,0];};
+const loadImg=src=>new Promise((res,rej)=>{const im=new Image();im.onload=()=>res(im);im.onerror=()=>rej(new Error('не удалось прочитать PNG спрайтмапа'));im.src=src;});
+function animLen(tl){let n=0;(tl.L||[]).forEach(l=>(l.FR||[]).forEach(f=>{n=Math.max(n,f.I+f.DU);}));return n;}
+async function animLoadData(animText,maps,key){
+  const aj=JSON.parse(String(animText).replace(/^﻿/,''));
+  if(!aj.AN||!aj.AN.TL)throw new Error('это не Animation.json формата Better TA (нет AN.TL)');
+  const sd=new Map(),len=new Map(),sprites=new Map(),imgs=[];let rotated=0;
+  ((aj.SD&&aj.SD.S)||[]).forEach(s=>{sd.set(s.SN,s.TL);len.set(s.SN,animLen(s.TL));});
+  for(const m of maps){
+    const sj=JSON.parse(String(m.json).replace(/^﻿/,''));
+    if(!sj.ATLAS||!sj.ATLAS.SPRITES)throw new Error('в spritemap нет ATLAS.SPRITES');
+    const im=await loadImg(m.png);const idx=imgs.push(im)-1;
+    sj.ATLAS.SPRITES.forEach(s=>{const r=s.SPRITE||s;if(r.rotated)rotated++;sprites.set(String(r.name),{img:idx,x:r.x,y:r.y,w:r.w,h:r.h,rot:!!r.rotated});});
+  }
+  const main=aj.AN.TL,mainLen=animLen(main);
+  let labels=[];
+  (main.L||[]).forEach(l=>{(l.FR||[]).forEach(f=>{if(f.N&&!labels.some(x=>x.n===f.N&&x.I===f.I))labels.push({n:f.N,I:f.I,DU:f.DU});});});
+  if(!labels.length)labels=[{n:(aj.AN.N||'anim'),I:0,DU:mainLen||1}];
+  const md=aj.MD||{},name=String(key||aj.AN.N||(md&&md.N)||'atlas').replace(/[^\w\-]+/g,'_');
+  const A={name,aj,main,mainLen,sd,len,sprites,imgs,labels,fps:+md.FRT||24,sel:labels.map(()=>false),scale:1,rotated};
+  if(labels.length===1)A.sel[0]=true;
+  ANIMS[name.toLowerCase()]=A;return A;
+}
+async function animLoadFiles(files){
+  const list=[...files],js=[],pngs={};
+  for(const f of list){
+    if(/\.json$/i.test(f.name))js.push({name:f.name,t:await readFile(f,'text')});
+    else if(/\.(png|webp)$/i.test(f.name))pngs[f.name.toLowerCase()]=await readFile(f);
+  }
+  let anim=null;const maps=[];
+  for(const j of js){let o=null;try{o=JSON.parse(j.t.replace(/^﻿/,''));}catch(e){continue;}
+    if(o&&o.ATLAS){const img=((o.meta&&o.meta.image)||j.name.replace(/\.json$/i,'.png')).toLowerCase();maps.push({json:j.t,png:pngs[img]||pngs[j.name.replace(/\.json$/i,'.png').toLowerCase()],name:j.name,img});}
+    else if(o&&o.AN)anim=j.t;}
+  if(!anim)throw new Error('не найден Animation.json');
+  if(!maps.length)throw new Error('не найден spritemap*.json');
+  maps.forEach(m=>{if(!m.png)throw new Error('нет картинки для '+m.name+' (нужен '+m.img+')');});
+  return animLoadData(anim,maps);
+}
+function animWalk(A,tl,t,M,cb,depth){
+  if(depth>14)return;
+  const L=tl.L||[];
+  for(let li=L.length-1;li>=0;li--){
+    const f=(L[li].FR||[]).find(x=>t>=x.I&&t<x.I+x.DU);if(!f)continue;
+    for(const el of f.E||[]){
+      if(el.ASI){cb(String(el.ASI.N),mulM(M,mxOf(el.ASI)));}
+      else if(el.SI){const si=el.SI,sym=A.sd.get(si.SN);if(!sym)continue;const n=A.len.get(si.SN)||1,ff=si.FF||0,lp=si.LP||'LP';
+        let ct;if(lp==='SF')ct=ff;else if(lp==='PO')ct=Math.min(ff+(t-f.I),n-1);else ct=(ff+(t-f.I))%n;
+        animWalk(A,sym,ct,mulM(M,mxOf(si)),cb,depth+1);}
+    }
+  }
+}
+function animBBox(A,t){
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  animWalk(A,A.main,t,[1,0,0,1,0,0],(n,m)=>{const s=A.sprites.get(n);if(!s)return;
+    [[0,0],[s.w,0],[0,s.h],[s.w,s.h]].forEach(([px,py])=>{const X=m[0]*px+m[2]*py+m[4],Y=m[1]*px+m[3]*py+m[5];x0=Math.min(x0,X);y0=Math.min(y0,Y);x1=Math.max(x1,X);y1=Math.max(y1,Y);});},0);
+  return x1<x0?null:{x:x0,y:y0,w:x1-x0,h:y1-y0};
+}
+function animFramesOf(A,labelIdx){
+  const out=[];labelIdx.forEach(li=>{const lb=A.labels[li];for(let i=0;i<lb.DU;i++)out.push({li,i,t:lb.I+i});});return out;
+}
+function animEstimate(A){
+  const idx=A.labels.map((_,i)=>i).filter(i=>A.sel[i]);let frames=0,px=0;
+  animFramesOf(A,idx).forEach(f=>{frames++;const b=animBBox(A,f.t);if(b)px+=b.w*b.h;});
+  return{frames,px:px*(A.scale*A.scale)};
+}
+async function animBake(A,labelIdx,opt){
+  opt=opt||{};let f=Math.max(.05,+(opt.scale||A.scale)||1);
+  const fr=animFramesOf(A,labelIdx);if(!fr.length)throw new Error('не выбрано ни одной анимации');
+  if(fr.length>1500)throw new Error('слишком много кадров ('+fr.length+'): выбери меньше анимаций');
+  fr.forEach(x=>{x.b=animBBox(A,x.t);});
+  const ok=fr.filter(x=>x.b);if(!ok.length)throw new Error('в выбранных анимациях нет картинок');
+  const MAXPX=25e6;let W=4096,H=0,pos;
+  for(let tries=0;tries<12;tries++){
+    ok.forEach(x=>{x.x0=Math.floor(x.b.x*f)-1;x.y0=Math.floor(x.b.y*f)-1;x.w=Math.ceil((x.b.x+x.b.w)*f)+1-x.x0;x.h=Math.ceil((x.b.y+x.b.h)*f)+1-x.y0;});
+    const area=ok.reduce((s,x)=>s+(x.w+2)*(x.h+2),0);
+    if(area>MAXPX){f*=Math.sqrt(MAXPX/area)*.97;continue;}
+    let cx=0,cy=0,rh=0;ok.forEach(x=>{if(cx+x.w+2>W){cx=0;cy+=rh+2;rh=0;}x.px=cx;x.py=cy;cx+=x.w+2;rh=Math.max(rh,x.h);});
+    H=cy+rh+2;
+    if(H>8192){f*=.85;continue;}
+    pos=true;break;
+  }
+  if(!pos)throw new Error('не удалось уложить кадры в текстуру: выбери меньше анимаций');
+  let Hp=1;while(Hp<H)Hp*=2;Hp=Math.min(Hp,8192);H=Math.max(H,1);
+  const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
+  ok.forEach(x=>{
+    ctx.save();ctx.beginPath();ctx.rect(x.px,x.py,x.w,x.h);ctx.clip();
+    animWalk(A,A.main,x.t,[1,0,0,1,0,0],(n,m)=>{const s=A.sprites.get(n);if(!s)return;
+      ctx.setTransform(m[0]*f,m[1]*f,m[2]*f,m[3]*f,m[4]*f-x.x0+x.px,m[5]*f-x.y0+x.py);
+      ctx.drawImage(A.imgs[s.img],s.x,s.y,s.w,s.h,0,0,s.w,s.h);},0);
+    ctx.restore();
+  });
+  const ux0=Math.min(...ok.map(x=>x.x0)),uy0=Math.min(...ok.map(x=>x.y0)),ux1=Math.max(...ok.map(x=>x.x0+x.w)),uy1=Math.max(...ok.map(x=>x.y0+x.h));
+  const name=cleanName(opt.name||A.name)+'.png';
+  const xml=['<?xml version="1.0" encoding="utf-8"?>',`<TextureAtlas imagePath="${name}">`];
+  const lastIdx={};
+  ok.forEach(x=>{const lb=A.labels[x.li].n;const k=(lastIdx[lb]=(lastIdx[lb]||0)+1)-1;
+    xml.push(`\t<SubTexture name="${esc(lb)}@${String(x.i).padStart(4,'0')}" x="${x.px}" y="${x.py}" width="${x.w}" height="${x.h}" frameX="${-(x.x0-ux0)}" frameY="${-(x.y0-uy0)}" frameWidth="${ux1-ux0}" frameHeight="${uy1-uy0}"/>`);});
+  xml.push('</TextureAtlas>');
+  P.images[name]={data:cv.toDataURL('image/png'),w:W,h:H,xml:xml.join('\n'),src:null,baked:true};
+  await prepImage(name);
+  return{name,f,ox:ux0/f,oy:uy0/f,labels:labelIdx.map(i=>A.labels[i].n),frames:ok.length,px:W*H};
+}
+function animAnimsFor(A,res){return res.labels.map(n=>({name:animLua(n),prefix:n+'@',fps:A.fps,loop:true,ox:0,oy:0,idx:''}));}
+function animLabelFor(A,prefix){
+  let i=A.labels.findIndex(l=>l.n===prefix);if(i<0)i=A.labels.findIndex(l=>l.n.toLowerCase()===String(prefix).toLowerCase());if(i<0)i=A.labels.findIndex(l=>l.n.startsWith(prefix));return i;
+}
+/* привязка объектов hx/V-Slice к спрайтмапам: запекаем только нужные анимации */
+async function cvAnimateLink(){
+  const groups=new Map();
+  P.objects.forEach(o=>{if(o.type!=='image'||o.image||!o.srcAsset)return;const A=ANIMS[String(o.srcAsset).toLowerCase()];if(!A)return;(groups.get(A)||groups.set(A,[]).get(A)).push(o);});
+  const rep=[];
+  for(const[A,objs]of groups){
+    const need=new Set();
+    objs.forEach(o=>(o.anims||[]).forEach(a=>{const i=animLabelFor(A,a.prefix);if(i>=0)need.add(i);}));
+    if(!need.size){const i=A.labels.findIndex(l=>/idle/i.test(l.n));need.add(i>=0?i:0);}
+    const res=await animBake(A,[...need].sort((a,b)=>a-b));
+    objs.forEach(o=>{
+      o.image=res.name;o.animated=true;const keep=(o.anims||[]).filter(a=>animLabelFor(A,a.prefix)>=0);
+      o.anims=(o.anims&&o.anims.length?o.anims:animAnimsFor(A,res).slice(0,1)).map(a=>{const i=animLabelFor(A,a.prefix);return i>=0?Object.assign({},a,{prefix:A.labels[i].n+'@'}):a;});
+      if(o.defAnim&&!o.anims.some(a=>a.name===o.defAnim))o.defAnim='';
+      o.x=R(o.x+res.ox,2);o.y=R(o.y+res.oy,2);o.sx=R(o.sx/res.f,4);o.sy=R(o.sy/res.f,4);
+      delete o.autoAnim;
+    });
+    rep.push('🧩 Спрайтмап «'+A.name+'»: запечено анимаций: '+res.labels.length+' ('+res.labels.join(', ')+'), кадров '+res.frames+(res.f<.999?', уменьшено до '+Math.round(res.f*100)+'%':'')+'; объектов привязано: '+objs.length);
+  }
+  return rep;
+}
+
+/* ================= Haxe (hscript) → Psych: разбор подмножества языка ================= */
+function hxTok(src){
+  const T=[];let i=0;const n=src.length;
+  const P2=['=>','==','!=','<=','>=','&&','||','+=','-=','*=','/=','%=','++','--','->','??'];
+  while(i<n){
+    const c=src[i];
+    if(/\s/.test(c)){i++;continue;}
+    if(c==='/'&&src[i+1]==='/'){while(i<n&&src[i]!=='\n')i++;continue;}
+    if(c==='/'&&src[i+1]==='*'){const j=src.indexOf('*/',i+2);i=j<0?n:j+2;continue;}
+    const st=i;
+    if(c==='"'||c==="'"){let j=i+1,s='';while(j<n&&src[j]!==c){if(src[j]==='\\'){const e=src[j+1];s+=e==='n'?'\n':e==='t'?'\t':e;j+=2;}else s+=src[j++];}i=j+1;T.push({t:'str',v:s,s:st,e:i});continue;}
+    if(/[0-9]/.test(c)||(c==='.'&&/[0-9]/.test(src[i+1]||''))){const m=/^(0x[0-9a-fA-F]+|\d*\.?\d+(?:[eE][+-]?\d+)?)/.exec(src.slice(i));i+=m[0].length;T.push({t:'num',v:m[0].startsWith('0x')?parseInt(m[0],16):parseFloat(m[0]),s:st,e:i});continue;}
+    if(/[A-Za-z_]/.test(c)){let j=i+1;while(j<n&&/[\w]/.test(src[j]))j++;T.push({t:'id',v:src.slice(i,j),s:st,e:j});i=j;continue;}
+    if(src.startsWith('...',i)){T.push({t:'p',v:'...',s:st,e:i+3});i+=3;continue;}
+    const two=src.substr(i,2);if(P2.includes(two)){T.push({t:'p',v:two,s:st,e:i+2});i+=2;continue;}
+    T.push({t:'p',v:c,s:st,e:i+1});i++;
+  }
+  T.push({t:'eof',v:'',s:n,e:n});return T;
+}
+function hxParse(src){
+  const T=hxTok(src);let p=0;
+  const pk=(o=0)=>T[Math.min(p+o,T.length-1)],isP=v=>pk().t==='p'&&pk().v===v,isI=v=>pk().t==='id'&&pk().v===v;
+  const fail=m=>{throw new Error(m+' (поз. '+pk().s+', «'+src.substr(pk().s,24).replace(/\s+/g,' ')+'»)');};
+  const eatP=v=>{if(isP(v)){p++;return true;}return false;},needP=v=>{if(!eatP(v))fail('ожидалось «'+v+'»');};
+  const needId=()=>{if(pk().t!=='id')fail('ожидался идентификатор');return T[p++].v;};
+  function skipType(){
+    eatP('?');let depth=0;if(isP('(')){let d=0;do{if(isP('('))d++;if(isP(')'))d--;p++;}while(d>0&&pk().t!=='eof');}
+    else{needId();while(isP('.')){p++;needId();}}
+    if(isP('<')){let d=0;do{if(isP('<'))d++;else if(isP('>'))d--;p++;}while(d>0&&pk().t!=='eof');}
+    if(isP('->')){p++;skipType();}
+  }
+  function typeText(){const s=pk().s;skipType();return src.slice(s,T[p-1].e).replace(/\s+/g,'');}
+  const BIN={'||':1,'&&':2,'==':3,'!=':3,'<':3,'>':3,'<=':3,'>=':3,'+':4,'-':4,'*':5,'/':5,'%':5};
+  function parseExpr(){return parseAssign();}
+  function parseAssign(){
+    const l=parseRange();
+    if(pk().t==='p'&&['=','+=','-=','*=','/=','%='].includes(pk().v)){const op=T[p++].v;const r=parseAssign();return{k:'Assign',op,l,r};}
+    return l;
+  }
+  function parseRange(){let a=parseTernary();if(isP('...')){p++;const b=parseTernary();return{k:'Range',a,b};}return a;}
+  function parseTernary(){const c=parseBin(1);if(isP('?')){p++;const a=parseAssign();needP(':');const b=parseAssign();return{k:'Cond',c,a,b};}return c;}
+  function parseBin(minP){
+    let l=parseUnary();
+    for(;;){const t=pk();if(t.t!=='p'||!(t.v in BIN)||BIN[t.v]<minP)break;
+      // '<' '>' используются и в типах, здесь считаем операторами
+      p++;const r=parseBin(BIN[t.v]+1);l={k:'Bin',op:t.v,l,r};}
+    return l;
+  }
+  function parseUnary(){
+    const t=pk();
+    if(t.t==='p'&&(t.v==='!'||t.v==='-'||t.v==='+'||t.v==='~')){p++;return{k:'Un',op:t.v,e:parseUnary()};}
+    if(t.t==='p'&&(t.v==='++'||t.v==='--')){p++;return{k:'Inc',op:t.v,e:parseUnary(),pre:true};}
+    if(isI('new')){p++;let cls=needId();while(isP('.')){p++;cls=needId();}if(isP('<')){let d=0;do{if(isP('<'))d++;else if(isP('>'))d--;p++;}while(d>0&&pk().t!=='eof');}let args=[];if(isP('(')){args=parseArgs();}return parsePostfix({k:'New',cls,args});}
+    return parsePostfix(parsePrimary());
+  }
+  function parseArgs(){needP('(');const a=[];while(!isP(')')){a.push(parseExpr());if(!eatP(','))break;}needP(')');return a;}
+  function parsePostfix(e){
+    for(;;){
+      if(isP('.')){p++;const n=needId();e={k:'Member',o:e,n};continue;}
+      if(isP('(')){e={k:'Call',f:e,args:parseArgs()};continue;}
+      if(isP('[')){p++;const i=parseExpr();needP(']');e={k:'Index',o:e,i};continue;}
+      if(isP('++')||isP('--')){const op=T[p++].v;e={k:'Inc',op,e,pre:false};continue;}
+      break;
+    }
+    return e;
+  }
+  function parsePrimary(){
+    const t=pk();
+    if(t.t==='num'){p++;return{k:'Num',v:t.v};}
+    if(t.t==='str'){p++;return{k:'Str',v:t.v};}
+    if(t.t==='id'){p++;if(t.v==='true')return{k:'Bool',v:true};if(t.v==='false')return{k:'Bool',v:false};if(t.v==='null')return{k:'Null'};return{k:'Id',n:t.v};}
+    if(isP('(')){p++;const e=parseExpr();if(isP(':')){p++;skipType();}needP(')');return{k:'Paren',e};}
+    if(isP('[')){p++;
+      if(isI('for')){p++;needP('(');const v=needId();if(!isI('in'))fail('ожидалось in');p++;const it=parseExpr();needP(')');const ex=parseExpr();needP(']');return{k:'Comp',v,it,e:ex};}
+      const items=[],pairs=[];let isMap=false;
+      while(!isP(']')){const a=parseExpr();if(isP('=>')){p++;const b=parseExpr();isMap=true;pairs.push([a,b]);}else items.push(a);if(!eatP(','))break;}
+      needP(']');return isMap?{k:'MapLit',pairs}:{k:'Arr',items};}
+    if(isP('{')){p++;const f=[];while(!isP('}')){let key=pk().t==='str'?T[p++].v:needId();needP(':');f.push([key,parseExpr()]);if(!eatP(','))break;}needP('}');return{k:'Obj',f};}
+    fail('неожиданный токен');
+  }
+  function parseBlock(){needP('{');const b=[];while(!isP('}')){if(pk().t==='eof')fail('нет закрывающей }');b.push(parseStmt());}needP('}');return b;}
+  function stmtBody(){if(isP('{'))return parseBlock();return[parseStmt()];}
+  function parseStmt(){
+    const s0=pk().s;let st;
+    if(isP(';')){p++;return{k:'Nop',ps:s0,pe:s0};}
+    if(isP('{')){st={k:'Block',b:parseBlock()};}
+    else if(isI('var')||isI('final')){p++;const n=needId();let ty='';if(eatP(':'))ty=typeText();let init=null;if(eatP('='))init=parseExpr();st={k:'Var',n,ty,init};
+      while(isP(',')){p++;const n2=needId();let ty2='';if(eatP(':'))ty2=typeText();let i2=null;if(eatP('='))i2=parseExpr();st={k:'Block',b:[st,{k:'Var',n:n2,ty:ty2,init:i2}],flat:true};}
+      eatP(';');}
+    else if(isI('if')){p++;needP('(');const c=parseExpr();needP(')');const th=stmtBody();let el=null;if(isI('else')){p++;el=isI('if')?[parseStmt()]:stmtBody();}st={k:'If',c,th,el};}
+    else if(isI('for')){p++;needP('(');const v=needId();let v2=null;if(isP('=>')){p++;v2=needId();}if(!isI('in'))fail('ожидалось in');p++;const it=parseExpr();needP(')');st={k:'For',v,v2,it,b:stmtBody()};}
+    else if(isI('while')){p++;needP('(');const c=parseExpr();needP(')');st={k:'While',c,b:stmtBody()};}
+    else if(isI('switch')){p++;needP('(');const e=parseExpr();needP(')');needP('{');const cases=[];
+      while(!isP('}')){let vals=null;if(isI('case')){p++;vals=[parseExpr()];while(eatP(','))vals.push(parseExpr());needP(':');}else if(isI('default')){p++;needP(':');}else fail('ожидалось case/default');
+        const b=[];while(!isP('}')&&!isI('case')&&!isI('default')){b.push(parseStmt());}cases.push({vals,b});}
+      needP('}');st={k:'Switch',e,cases};}
+    else if(isI('return')){p++;let e=null;if(!isP(';')&&!isP('}'))e=parseExpr();eatP(';');st={k:'Return',e};}
+    else if(isI('break')){p++;eatP(';');st={k:'Break'};}
+    else if(isI('continue')){p++;eatP(';');st={k:'Continue'};}
+    else if(isI('function')){fail('локальные функции не поддерживаются');}
+    else{const e=parseExpr();eatP(';');st={k:'Expr',e};}
+    st.ps=s0;st.pe=T[p-1].e;return st;
+  }
+  const prog={vars:[],funcs:[],fails:[]};
+  while(pk().t!=='eof'){
+    if(isI('import')||isI('using')||isI('package')){while(!isP(';')&&pk().t!=='eof')p++;p++;continue;}
+    while(pk().t==='id'&&['public','private','static','override','inline','extern'].includes(pk().v))p++;
+    if(isI('var')||isI('final')){const s0=pk().s;p++;const n=needId();let ty='';if(eatP(':'))ty=typeText();let init=null;if(eatP('='))init=parseExpr();eatP(';');prog.vars.push({k:'Var',n,ty,init,s:s0});continue;}
+    if(isI('function')){
+      p++;const name=needId();const startTok=p;
+      try{needP('(');const params=[];while(!isP(')')){eatP('?');const pn=needId();let ty='';if(eatP(':'))ty=typeText();let def=null;if(eatP('='))def=parseExpr();params.push({n:pn,ty,def});if(!eatP(','))break;}needP(')');if(eatP(':'))skipType();
+        const bodyStart=pk().s;const body=parseBlock();prog.funcs.push({name,params,body,src:src.slice(bodyStart,T[p-1].e)});}
+      catch(e){prog.fails.push({name,err:e.message});
+        // пропустить тело по скобкам
+        p=startTok;while(!isP('{')&&pk().t!=='eof')p++;let d=0;do{if(isP('{'))d++;else if(isP('}'))d--;p++;}while(d>0&&pk().t!=='eof');}
+      continue;}
+    p++;
+  }
+  return prog;
+}
+
+/* ===== hscript: выполнение создания сцены (символьно) ===== */
+const HXUNK={unk:1};
+class HxSpr{constructor(x,y){this.x=+x||0;this.y=+y||0;this.tag=null;this.image='';this.atlas=false;this.anims=[];this.def='';this.sx=1;this.sy=1;this.scrX=1;this.scrY=1;this.alpha=1;this.angle=0;this.vis=true;this.flipX=false;this.aa=true;this.blend='normal';this.uh=false;this.rect=null;this.added=false;this.phase='back';this.zi=null;}}
+class HxEnv{constructor(p){this.v=new Map();this.p=p||null;}
+  has(n){return this.v.has(n)||(this.p?this.p.has(n):false);}
+  get(n){return this.v.has(n)?this.v.get(n):(this.p?this.p.get(n):undefined);}
+  set(n,x){if(this.v.has(n)||!this.p||!this.p.has(n)){this.v.set(n,x);}else this.p.set(n,x);}
+  def(n,x){this.v.set(n,x);}}
+class HxRet{constructor(v){this.v=v;}}
+const HX_BRK={},HX_CNT={};
+const HX_NS=['ClientPrefs','FlxG','Paths','Std','Math','FlxColor','BlendMode','FlxTween','FlxEase','Lang','FlxTimer','FlxText','Reflect','StringTools'];
+function hxExec(prog){
+  const funcs=new Map();prog.funcs.forEach(f=>{if(!funcs.has(f.name))funcs.set(f.name,[]);funcs.get(f.name).push(f);});
+  const G=new HxEnv(null),order=[],notes=new Set(),unkCalls=new Set(),creation=new Set(),names=new Map();
+  let phase='back',iters=0,seed=12345;
+  const rnd=()=>{seed=(seed*1103515245+12345)&0x7fffffff;return seed/0x7fffffff;};
+  const nameSpr=(sp,hint)=>{if(sp.tag)return;let b=String(hint||'sprite').replace(/[^A-Za-z0-9_]/g,'_')||'sprite';if(/^\d/.test(b))b='o'+b;const c=(names.get(b)||0)+1;names.set(b,c);sp.tag=c===1?b:b+'_'+c;};
+  const addSpr=v=>{if(!(v instanceof HxSpr))return;if(!v.tag)nameSpr(v,'sprite');if(v.added)return;if(order.length>=250)throw new Error('слишком много спрайтов (>250)');v.added=true;v.phase=phase;order.push(v);};
+  const truthy=v=>v===HXUNK?true:!(v===null||v===undefined||v===false||v===0||v==='');
+  const isNum=v=>typeof v==='number';
+  const BM={ADD:'add',MULTIPLY:'multiply',SCREEN:'screen',NORMAL:'normal'};
+  function ev(e,env){
+    switch(e.k){
+      case'Num':case'Str':case'Bool':return e.v;
+      case'Null':return null;
+      case'Paren':return ev(e.e,env);
+      case'Id':{if(env.has(e.n))return env.get(e.n);if(HX_NS.includes(e.n))return{ns:e.n};if(e.n==='this')return HXUNK;return HXUNK;}
+      case'Member':{const o=ev(e.o,env);return member(o,e.n);}
+      case'Index':{const o=ev(e.o,env),i=ev(e.i,env);if(Array.isArray(o)&&isNum(i)){const v=o[Math.floor(i)];return v===undefined?HXUNK:v;}if(o instanceof Map)return o.has(i)?o.get(i):HXUNK;return HXUNK;}
+      case'Call':return call(e,env);
+      case'New':{const a=e.args.map(x=>ev(x,env));
+        if(e.cls==='FlxSprite'||e.cls==='FunkinSprite')return new HxSpr(a[0],a[1]);
+        if(e.cls==='FlxText'||e.cls==='FlxBitmapText'){notes.add('Текст (FlxText) не переносится: создай его вручную через makeLuaText');return HXUNK;}
+        if(e.cls==='FlxRuntimeShader'){notes.add('Шейдеры (FlxRuntimeShader) не переносятся');return HXUNK;}
+        if(e.cls==='Array')return[];if(e.cls==='Map'||e.cls==='StringMap'||e.cls==='IntMap')return new Map();return HXUNK;}
+      case'Arr':return e.items.map(x=>ev(x,env));
+      case'MapLit':{const m=new Map();e.pairs.forEach(([k,v])=>m.set(ev(k,env),ev(v,env)));return m;}
+      case'Obj':{const o={};e.f.forEach(([k,v])=>o[k]=ev(v,env));return o;}
+      case'Comp':{const it=iter(ev(e.it,env)),out=[],sc=new HxEnv(env);for(const x of it){sc.def(e.v,x);out.push(ev(e.e,sc));}return out;}
+      case'Range':{const a=ev(e.a,env),b=ev(e.b,env);return(isNum(a)&&isNum(b))?{range:[a,b]}:HXUNK;}
+      case'Cond':{const c=ev(e.c,env);return truthy(c)?ev(e.a,env):ev(e.b,env);}
+      case'Un':{const v=ev(e.e,env);if(e.op==='!')return v===HXUNK?HXUNK:!truthy(v);if(e.op==='-')return isNum(v)?-v:HXUNK;if(e.op==='+')return v;return HXUNK;}
+      case'Bin':return bin(e,env);
+      case'Inc':{const cur=ev(e.e,env);if(!isNum(cur))return HXUNK;const nv=cur+(e.op==='++'?1:-1);assign(e.e,nv,env);return e.pre?nv:cur;}
+      case'Assign':{let v=ev(e.r,env);if(e.op!=='='){const cur=ev(e.l,env),op=e.op[0];v=arith(op,cur,v);}assign(e.l,v,env);return v;}
+    }
+    return HXUNK;
+  }
+  function arith(op,a,b){
+    if(a===HXUNK||b===HXUNK)return HXUNK;
+    if(op==='+'&&(typeof a==='string'||typeof b==='string'))return String(a)+String(b);
+    if(!isNum(a)||!isNum(b))return HXUNK;
+    switch(op){case'+':return a+b;case'-':return a-b;case'*':return a*b;case'/':return b?a/b:HXUNK;case'%':return b?a%b:HXUNK;}
+    return HXUNK;
+  }
+  function bin(e,env){
+    if(e.op==='&&'){const a=ev(e.l,env);if(a!==HXUNK&&!truthy(a))return false;const b=ev(e.r,env);return(a===HXUNK||b===HXUNK)?HXUNK:truthy(b);}
+    if(e.op==='||'){const a=ev(e.l,env);if(a!==HXUNK&&truthy(a))return true;const b=ev(e.r,env);return(a===HXUNK||b===HXUNK)?HXUNK:truthy(b);}
+    const a=ev(e.l,env),b=ev(e.r,env);
+    if('+-*/%'.includes(e.op))return arith(e.op,a,b);
+    if(a===HXUNK||b===HXUNK)return HXUNK;
+    switch(e.op){case'==':return a===b;case'!=':return a!==b;case'<':return a<b;case'>':return a>b;case'<=':return a<=b;case'>=':return a>=b;}
+    return HXUNK;
+  }
+  function member(o,n){
+    if(o&&o.ns){
+      if(o.ns==='ClientPrefs')return n==='lowQuality'?false:HXUNK;
+      if(o.ns==='FlxG'){if(n==='width')return 1280;if(n==='height')return 720;if(n==='random')return{ns:'random'};return HXUNK;}
+      if(o.ns==='BlendMode')return BM[n]||'normal';
+      if(o.ns==='Math'&&n==='PI')return Math.PI;
+      if(o.ns==='FlxEase')return n;
+      return HXUNK;
+    }
+    if(o instanceof HxSpr){
+      switch(n){case'x':return o.x;case'y':return o.y;case'alpha':return o.alpha;case'angle':return o.angle;case'visible':return o.vis;
+        case'scale':return{prox:'scale',sp:o};case'scrollFactor':return{prox:'scroll',sp:o};case'animation':return{prox:'anim',sp:o};}
+      return HXUNK;
+    }
+    if(o&&o.prox==='scale'){return n==='x'?o.sp.sx:n==='y'?o.sp.sy:HXUNK;}
+    if(o&&o.prox==='scroll'){return n==='x'?o.sp.scrX:n==='y'?o.sp.scrY:HXUNK;}
+    if(Array.isArray(o)&&n==='length')return o.length;
+    if(typeof o==='string'&&n==='length')return o.length;
+    if(o&&typeof o==='object'&&!o.unk&&!(o instanceof Map)&&n in o)return o[n];
+    return HXUNK;
+  }
+  function assign(l,v,env){
+    if(l.k==='Id'){if(v instanceof HxSpr&&!v.tag)nameSpr(v,l.n);env.set(l.n,v);return;}
+    if(l.k==='Paren')return assign(l.e,v,env);
+    if(l.k==='Index'){const o=ev(l.o,env),i=ev(l.i,env);if(Array.isArray(o)&&isNum(i))o[Math.floor(i)]=v;else if(o instanceof Map)o.set(i,v);return;}
+    if(l.k==='Member'){
+      const o=ev(l.o,env);
+      if(o instanceof HxSpr){
+        switch(l.n){
+          case'x':if(isNum(v))o.x=v;return;case'y':if(isNum(v))o.y=v;return;case'alpha':if(isNum(v))o.alpha=v;return;case'angle':if(isNum(v))o.angle=v;return;
+          case'visible':if(typeof v==='boolean')o.vis=v;return;case'flipX':o.flipX=!!v;return;case'antialiasing':o.aa=!!v;return;
+          case'blend':if(typeof v==='string')o.blend=v;return;
+          case'zIndex':o.zi=v;notes.add('zIndex не переносится: порядок слоёв берётся по порядку add()');return;
+          case'frames':if(v&&v.sparrow){o.image=v.sparrow;o.atlas=true;}return;
+          case'shader':case'useRenderTexture':notes.add('Шейдеры спрайтов не переносятся (shader / useRenderTexture)');return;
+          case'color':notes.add('Цветовой оттенок (color) спрайтов не переносится');return;
+        }
+        return;
+      }
+      if(o&&o.prox==='scale'){if(isNum(v)){if(l.n==='x')o.sp.sx=v;else if(l.n==='y')o.sp.sy=v;}return;}
+      if(o&&o.prox==='scroll'){if(isNum(v)){if(l.n==='x')o.sp.scrX=v;else if(l.n==='y')o.sp.scrY=v;}return;}
+    }
+  }
+  function iter(v){
+    if(v&&v.range){const a=[];for(let i=v.range[0];i<v.range[1];i++){a.push(i);if(a.length>20000)break;}return a;}
+    if(Array.isArray(v))return v.slice();
+    if(v instanceof Map)return[...v.keys()];
+    return[];
+  }
+  function call(e,env){
+    const f=e.f,args=()=>e.args.map(x=>ev(x,env));
+    if(f.k==='Id'){
+      const n=f.n;
+      if(n==='add'){const a=args();addSpr(a[0]);return a[0];}
+      if(n==='insert'){const a=args();addSpr(a[1]);return a[1];}
+      if(n==='remove')return HXUNK;
+      if(funcs.has(n)){return callFn(funcs.get(n)[funcs.get(n).length-1],args());}
+      unkCalls.add(n);return HXUNK;
+    }
+    if(f.k==='Member'){
+      const obj=ev(f.o,env),n=f.n,a=args();
+      if(obj&&obj.ns){
+        switch(obj.ns){
+          case'Paths':if(n==='image')return typeof a[0]==='string'?a[0]:HXUNK;if(n==='getSparrowAtlas')return typeof a[0]==='string'?{sparrow:a[0]}:HXUNK;return HXUNK;
+          case'Std':if(n==='random')return isNum(a[0])?Math.floor(rnd()*a[0]):HXUNK;if(n==='int')return isNum(a[0])?Math.trunc(a[0]):HXUNK;return HXUNK;
+          case'Math':{const m=Math[n];if(typeof m==='function'&&a.every(isNum))return n==='random'?rnd():m(...a);return HXUNK;}
+          case'random':if(n==='float'&&isNum(a[0])&&isNum(a[1]))return a[0]+rnd()*(a[1]-a[0]);if(n==='int'&&isNum(a[0])&&isNum(a[1]))return Math.floor(a[0]+rnd()*(a[1]-a[0]+1));if(n==='bool')return rnd()<.5;return HXUNK;
+        }
+        return HXUNK;
+      }
+      if(obj instanceof HxSpr){
+        switch(n){
+          case'loadGraphic':if(typeof a[0]==='string')obj.image=a[0];return obj;
+          case'loadAtlas':if(typeof a[0]==='string'){obj.image=a[0];obj.atlas=true;}return obj;
+          case'makeGraphic':obj.rect={w:+a[0]||1,h:+a[1]||1,c:a[2]};return obj;
+          case'updateHitbox':obj.uh=true;return HXUNK;
+          case'addAnimByPrefix':obj.anims.push({name:a[0],prefix:a[1],fps:isNum(a[2])?a[2]:24,loop:!!a[3],ox:0,oy:0,idx:''});return HXUNK;
+          case'playAnim':if(typeof a[0]==='string')obj.def=a[0];return HXUNK;
+          case'screenCenter':case'setGraphicSize':case'setPosition':notes.add('Вызов '+n+'() у спрайта не учтён: проверь позицию вручную');return HXUNK;
+        }
+        return HXUNK;
+      }
+      if(obj&&obj.prox==='scale'&&n==='set'){obj.sp.sx=a[0];obj.sp.sy=isNum(a[1])?a[1]:a[0];return HXUNK;}
+      if(obj&&obj.prox==='scroll'&&n==='set'){obj.sp.scrX=a[0];obj.sp.scrY=isNum(a[1])?a[1]:a[0];return HXUNK;}
+      if(obj&&obj.prox==='anim'){
+        if(n==='addByPrefix')obj.sp.anims.push({name:a[0],prefix:a[1],fps:isNum(a[2])?a[2]:24,loop:!!a[3],ox:0,oy:0,idx:''});
+        else if(n==='addByIndices')obj.sp.anims.push({name:a[0],prefix:a[1],fps:isNum(a[3])?a[3]:24,loop:!!a[4],ox:0,oy:0,idx:Array.isArray(a[2])?a[2].join(','):''});
+        else if(n==='play'&&typeof a[0]==='string')obj.sp.def=a[0];
+        return HXUNK;
+      }
+      if(Array.isArray(obj)){if(n==='push'){obj.push(a[0]);return obj.length;}if(n==='pop')return obj.pop();return HXUNK;}
+      if(obj instanceof Map){if(n==='set'){obj.set(a[0],a[1]);return HXUNK;}if(n==='get')return obj.has(a[0])?obj.get(a[0]):null;if(n==='exists')return obj.has(a[0]);if(n==='keys')return[...obj.keys()];return HXUNK;}
+      return HXUNK;
+    }
+    return HXUNK;
+  }
+  function callFn(fn,argv){
+    creation.add(fn.name);
+    const env=new HxEnv(G);fn.params.forEach((p,i)=>env.def(p.n,argv[i]!==undefined?argv[i]:(p.def?ev(p.def,G):null)));
+    try{execBlock(fn.body,env);}catch(r){if(!(r instanceof HxRet))throw r;return r.v;}
+    return null;
+  }
+  function execBlock(b,env){const sc=new HxEnv(env);b.forEach(s=>exec(s,sc));}
+  function exec(s,env){
+    if(++iters>60000)throw new Error('слишком долгое выполнение скрипта');
+    switch(s.k){
+      case'Nop':return;
+      case'Block':if(s.flat)s.b.forEach(x=>exec(x,env));else execBlock(s.b,env);return;
+      case'Var':{let v=s.init?ev(s.init,env):null;if(v instanceof HxSpr&&!v.tag)nameSpr(v,s.n);env.def(s.n,v);return;}
+      case'Expr':ev(s.e,env);return;
+      case'If':{const c=ev(s.c,env);if(truthy(c))execBlock(s.th,env);else if(s.el)execBlock(s.el,env);return;}
+      case'For':{const it=iter(ev(s.it,env));for(const x of it){const sc=new HxEnv(env);sc.def(s.v,x);try{execBlock(s.b,sc);}catch(r){if(r===HX_BRK)break;if(r===HX_CNT)continue;throw r;}}return;}
+      case'While':{let g=0;while(truthy(ev(s.c,env))&&g++<5000){try{execBlock(s.b,env);}catch(r){if(r===HX_BRK)break;if(r===HX_CNT)continue;throw r;}}return;}
+      case'Switch':{const v=ev(s.e,env);if(v===HXUNK)return;let done=false;
+        for(const c of s.cases){if(c.vals&&c.vals.some(x=>ev(x,env)===v)){execBlock(c.b,env);done=true;break;}}
+        if(!done){const d=s.cases.find(c=>!c.vals);if(d)execBlock(d.b,env);}return;}
+      case'Return':throw new HxRet(s.e?ev(s.e,env):null);
+      case'Break':throw HX_BRK;case'Continue':throw HX_CNT;
+    }
+  }
+  prog.vars.forEach(v=>{let x=v.init?ev(v.init,G):null;if(x instanceof HxSpr&&!x.tag)nameSpr(x,v.n);G.def(v.n,x);});
+  const runList=[['back',['onLoad','onCreate','create']],['front',['onCreatePost','postCreate','createPost']]];let ran=0;
+  runList.forEach(([ph,nm])=>{nm.forEach(n=>{if(!funcs.has(n))return;funcs.get(n).forEach(fn=>{phase=ph;ran++;try{callFn(fn,[]);}catch(r){if(r instanceof HxRet)return;throw r;}});});});
+  return{order,G,funcs,notes,unkCalls,creation,ran};
+}
+
+/* ===== hscript → Lua (остальной код: onUpdate, onBeatHit, onEvent …) ===== */
+const LUA_KW=new Set(['and','break','do','else','elseif','end','false','for','function','goto','if','in','local','nil','not','or','repeat','return','then','true','until','while']);
+const lid=n=>LUA_KW.has(n)?n+'_':n;
+const HXHOOK={onUpdate:'onUpdate',update:'onUpdate',onBeatHit:'onBeatHit',beatHit:'onBeatHit',onStepHit:'onStepHit',stepHit:'onStepHit',onSectionHit:'onSectionHit',sectionHit:'onSectionHit',onEvent:'onEvent',onSongStart:'onSongStart',songStart:'onSongStart'};
+const HXCREATE=['onLoad','onCreate','create','onCreatePost','postCreate','createPost'];
+class HxU extends Error{}
+function hxKindOf(val,ty){
+  if(val instanceof HxSpr)return'sprite';
+  if(Array.isArray(val))return val.some(x=>x instanceof HxSpr)?'spr_arr':'arr';
+  if(typeof val==='number')return'num';if(typeof val==='string')return'str';if(typeof val==='boolean')return'bool';if(val instanceof Map)return'map';
+  const t=String(ty||'');
+  if(/Array/.test(t))return/Spr/.test(t)?'spr_arr':'arr';
+  if(/FlxSprite|FunkinSprite/.test(t))return'sprite';
+  if(/^(Float|Int)$/.test(t))return'num';if(t==='String')return'str';if(t==='Bool')return'bool';
+  return'unk';
+}
+function hxLit(v,depth){
+  depth=depth||0;if(depth>4)return'nil';
+  if(v instanceof HxSpr)return v.tag?q(v.tag):'nil';
+  if(typeof v==='number')return String(R(v,4));
+  if(typeof v==='string')return q(v);
+  if(typeof v==='boolean')return String(v);
+  if(Array.isArray(v)){const hasSpr=v.some(x=>x instanceof HxSpr);const items=v.filter(x=>hasSpr?(x instanceof HxSpr&&x.tag):x!==HXUNK);return'{'+items.map(x=>hxLit(x,depth+1)).join(', ')+'}';}
+  if(v instanceof Map)return'{}';
+  return'nil';
+}
+function hxWalk(n,f){if(!n||typeof n!=='object')return;if(Array.isArray(n)){n.forEach(x=>hxWalk(x,f));return;}if(n.k)f(n);for(const k in n){if(k==='k'||k==='s'||k==='e'&&typeof n[k]==='number')continue;const v=n[k];if(v&&typeof v==='object')hxWalk(v,f);}}
+function hxEmit(prog,run,src){
+  const funcsBy=new Map();prog.funcs.forEach(f=>{if(!funcsBy.has(f.name))funcsBy.set(f.name,[]);funcsBy.get(f.name).push(f);});
+  const notes=new Set(),gk=new Map();let unsup=0,swc=0;
+  prog.vars.forEach(v=>gk.set(v.n,hxKindOf(run.G.get(v.n),v.ty)));
+  const scopes=[];
+  const look=n=>{for(let i=scopes.length-1;i>=0;i--)if(scopes[i].has(n))return scopes[i].get(n);return gk.get(n);};
+  const lit=s=>/^'[^'\\]*'$/.test(s);
+  const pp=(S,path)=>lit(S)?q(S.slice(1,-1)+'.'+path):`${S} .. ${q('.'+path)}`;
+  const flat=e=>{const p=[];while(e.k==='Member'){p.unshift(e.n);e=e.o;}return{root:e,path:p};};
+  const par=s=>/^[\w.'\[\]]+$/.test(s)||/^\(.*\)$/.test(s)||/^[\w.]+\(.*\)$/.test(s)?s:'('+s+')';
+  const isStr=e=>e.k==='Str';
+  function X(e){
+    switch(e.k){
+      case'Num':return[String(R(e.v,6)),'num'];
+      case'Str':return[q(e.v),'str'];
+      case'Bool':return[String(e.v),'bool'];
+      case'Null':return['nil','nil'];
+      case'Paren':{const[c,k]=X(e.e);return['('+c+')',k];}
+      case'Id':{const k=look(e.n);if(k===undefined&&HX_NS.includes(e.n))throw new HxU('ns');if(e.n==='elapsed')return['elapsed','num'];return[lid(e.n),k||'unk'];}
+      case'Arr':{const it=e.items.map(X);return['{'+it.map(x=>x[0]).join(', ')+'}',it.length&&it.every(x=>x[1]==='sprite')?'spr_arr':'arr'];}
+      case'Un':{const[c,k]=X(e.e);if(e.op==='!')return['not '+par(c),'bool'];if(e.op==='-')return['-'+par(c),'num'];throw new HxU('un');}
+      case'Bin':{
+        const[a,ka]=X(e.l),[b,kb]=X(e.r);
+        if(e.op==='+'&&(ka==='str'||kb==='str'||isStr(e.l)||isStr(e.r)))return['('+a+' .. '+b+')','str'];
+        const m={'&&':'and','||':'or','!=':'~='}[e.op]||e.op;
+        return['('+a+' '+m+' '+b+')',['==','!=','<','>','<=','>=','&&','||'].includes(e.op)?'bool':'num'];}
+      case'Cond':{const[c]=X(e.c),[a,ka]=X(e.a),[b]=X(e.b);return['('+c+' and '+a+' or '+b+')',ka];}
+      case'Index':{if(e.o.k==='Member'){const fl=flat(e.o);if(fl.root.k==='Id'&&look(fl.root.n)==='event'&&/^(event\.)?(params|values)$/.test(fl.path.join('.'))&&e.i.k==='Num')return['value'+(e.i.v+1),'str'];}
+        const[o,ko]=X(e.o);const[i]=X(e.i);const ix=e.i.k==='Num'?String(e.i.v+1):i+' + 1';return[o+'['+ix+']',ko==='spr_arr'?'sprite':'unk'];}
+      case'Member':{
+        const{root,path}=flat(e);
+        if(root.k==='Id'&&look(root.n)===undefined&&HX_NS.includes(root.n)){
+          const d=root.n+'.'+path.join('.');
+          if(d==='ClientPrefs.lowQuality')return['lowQuality','bool'];
+          if(d==='FlxG.width')return['screenWidth','num'];if(d==='FlxG.height')return['screenHeight','num'];
+          if(d==='Math.PI')return['math.pi','num'];
+          if(d==='FlxG.camera.zoom')return["getProperty('camGame.zoom')",'num'];
+          if(d==='FlxG.camera.scroll.x')return["getProperty('camGame.scroll.x')",'num'];if(d==='FlxG.camera.scroll.y')return["getProperty('camGame.scroll.y')",'num'];
+          throw new HxU(d);
+        }
+        if(root.k==='Id'&&look(root.n)==='event'){const d=path.join('.');
+          if(d==='elapsed')return['elapsed','num'];if(d==='beat')return['curBeat','num'];if(d==='step')return['curStep','num'];if(d==='section')return['curSection','num'];
+          if(d==='event.name'||d==='eventName'||d==='name')return['name','str'];
+          throw new HxU('event.'+d);}
+        const[S,k]=X(root);
+        if(path.length===1&&path[0]==='length'&&(k==='arr'||k==='spr_arr'||k==='str'))return['#'+par(S),'num'];
+        if(k==='sprite')return['getProperty('+pp(S,path.join('.'))+')','num'];
+        throw new HxU('member');}
+      case'Call':return C(e);
+    }
+    throw new HxU(e.k);
+  }
+  function args(a){return a.map(x=>X(x)[0]).join(', ');}
+  function C(e){
+    const f=e.f;
+    if(f.k==='Id'){
+      if(['add','insert','remove'].includes(f.n))throw new HxU('create');
+      if(funcsBy.has(f.n)){return[lid(f.n)+'('+args(e.args)+')','unk'];}
+      throw new HxU('fn:'+f.n);
+    }
+    if(f.k!=='Member')throw new HxU('call');
+    const{root,path}=flat(f);
+    if(root.k==='Id'&&root.n==='super')return['','nil'];
+    if(root.k==='Id'&&look(root.n)===undefined&&HX_NS.includes(root.n)){
+      const d=root.n+'.'+path.join('.'),A=e.args;
+      if(d==='FlxG.random.float')return['getRandomFloat('+args(A)+')','num'];
+      if(d==='FlxG.random.int')return['getRandomInt('+args(A)+')','num'];
+      if(d==='FlxG.random.bool')return['getRandomBool('+(A.length?args(A):'50')+')','bool'];
+      if(d==='FlxG.camera.flash'||d==='FlxG.camera.shake'){
+        if(d.endsWith('flash')){const c=A[0]&&A[0].k==='Num'?(A[0].v&0xFFFFFF).toString(16).toUpperCase().padStart(6,'0'):'FFFFFF';if(A[0]&&A[0].k!=='Num')notes.add('Цвет flash не вычислен, поставлен белый');return['cameraFlash(\'camGame\', '+q(c)+', '+(A[1]?X(A[1])[0]:'0.5')+', true)','nil'];}
+        return['cameraShake(\'camGame\', '+(A[0]?X(A[0])[0]:'0.01')+', '+(A[1]?X(A[1])[0]:'0.2')+')','nil'];}
+      if(d==='FlxG.sound.play'&&A[0]&&A[0].k==='Call'&&A[0].args[0]&&A[0].args[0].k==='Str')return['playSound('+q(A[0].args[0].v)+', '+(A[1]?X(A[1])[0]:'1')+')','nil'];
+      if(d==='Std.random')return['getRandomInt(0, '+X(A[0])[0]+' - 1)','num'];
+      if(d==='Std.int'){notes.add('Std.int заменён на math.floor');return['math.floor('+args(A)+')','num'];}
+      if(root.n==='Math'&&['floor','ceil','abs','min','max','sin','cos','sqrt','pow','random'].includes(path[0]))return['math.'+path[0]+'('+args(A)+')','num'];
+      if(d==='Math.round')return['math.floor('+X(A[0])[0]+' + 0.5)','num'];
+      throw new HxU(d);
+    }
+    const last=path[path.length-1],objE=path.length>1?{k:'Member',o:root,n:path[0]}:root;
+    // sprite.animation.play(...) / sprite.scale.set(...) / sprite.scrollFactor.set(...)
+    if(path.length>=2){
+      let base=root;for(let i=0;i<path.length-2;i++)base={k:'Member',o:base,n:path[i]};
+      const mid=path[path.length-2],[S,k]=X(base);
+      if(k==='sprite'){
+        if(mid==='animation'&&last==='play')return['objectPlayAnimation('+S+', '+(e.args.length?X(e.args[0])[0]:"''")+', '+(e.args[1]?X(e.args[1])[0]:'true')+')','nil'];
+        if(mid==='scale'&&last==='set'){const a=X(e.args[0])[0],b=e.args[1]?X(e.args[1])[0]:a;return['scaleObject('+S+', '+a+', '+b+', false)','nil'];}
+        if(mid==='scrollFactor'&&last==='set'){const a=X(e.args[0])[0],b=e.args[1]?X(e.args[1])[0]:a;return['setScrollFactor('+S+', '+a+', '+b+')','nil'];}
+      }
+    }
+    if(path.length===1){
+      const[S,k]=X(root);
+      if(k==='sprite'){
+        if(last==='playAnim')return['objectPlayAnimation('+S+', '+(e.args.length?X(e.args[0])[0]:"''")+', '+(e.args[1]?X(e.args[1])[0]:'true')+')','nil'];
+        if(last==='updateHitbox')return['updateHitbox('+S+')','nil'];
+      }
+      if((k==='arr'||k==='spr_arr')&&last==='push')return['table.insert('+S+', '+X(e.args[0])[0]+')','nil'];
+    }
+    throw new HxU('method:'+path.join('.'));
+  }
+  const easeOf=e=>{if(e&&e.k==='Member')return e.n;return'linear';};
+  function tweenLines(e){
+    // FlxTween.tween(obj, {props}, dur, {ease: …})
+    const A=e.args;if(A.length<3||A[1].k!=='Obj')throw new HxU('tween');
+    const fc=A[0].k==='Member'?flat(A[0]):null;
+    if(fc&&fc.root.k==='Id'&&fc.root.n==='FlxG'&&fc.path.join('.')==='camera'){const dz=X(A[2])[0];let ez='linear';if(A[3]&&A[3].k==='Obj')A[3].f.forEach(([n,v])=>{if(n==='ease')ez=easeOf(v);});
+      const zl=[];A[1].f.forEach(([n,v])=>{if(n==='zoom')zl.push(`doTweenZoom('camZoom_tw', 'camGame', ${X(v)[0]}, ${dz}, ${q(ez)})`);else notes.add('Tween камеры «'+n+'» не переносится');});return zl;}
+    const[S,k]=X(A[0]);if(k!=='sprite')throw new HxU('tween-target');
+    const dur=X(A[2])[0];let ease='linear';
+    if(A[3]&&A[3].k==='Obj')A[3].f.forEach(([n,v])=>{if(n==='ease')ease=easeOf(v);if(n==='onComplete')notes.add('onComplete у FlxTween не переносится');});
+    const fn={x:'doTweenX',y:'doTweenY',alpha:'doTweenAlpha',angle:'doTweenAngle'},L=[];
+    A[1].f.forEach(([n,v])=>{if(!fn[n]){notes.add('Tween свойства «'+n+'» не переносится');return;}
+      const tag=lit(S)?q(S.slice(1,-1)+'_tw_'+n):`${S} .. ${q('_tw_'+n)}`;
+      L.push(`${fn[n]}(${tag}, ${S}, ${X(v)[0]}, ${dur}, ${q(ease)})`);});
+    return L;
+  }
+  function setLines(l,rhs,op){
+    // l: целевое выражение; rhs: Lua-строка; op: '=' | '+' | '-' …
+    if(l.k==='Paren')return setLines(l.e,rhs,op);
+    if(l.k==='Id'){const n=lid(l.n);if(op==='=')return[`${n} = ${rhs}`];return[`${n} = ${n} ${op} ${par(rhs)}`];}
+    if(l.k==='Index'){const[t]=X(l);if(op==='=')return[`${t} = ${rhs}`];return[`${t} = ${t} ${op} ${par(rhs)}`];}
+    if(l.k==='Member'){
+      {const fz=flat(l);if(fz.root.k==='Id'&&fz.root.n==='FlxG'&&look('FlxG')===undefined&&fz.path.join('.')==='camera.zoom'){const P0="'camGame.zoom'";return op==='='?[`setProperty(${P0}, ${rhs})`]:[`setProperty(${P0}, getProperty(${P0}) ${op} ${par(rhs)})`];}}
+      const{root,path}=flat(l),[S,k]=X(root);
+      if(k!=='sprite')throw new HxU('assign-target');
+      const pth=path.join('.');
+      if(pth==='blend')return[`setBlendMode(${S}, ${rhs})`];
+      if(pth==='zIndex'||pth==='shader'||pth==='useRenderTexture'||pth==='color'||pth==='frames')throw new HxU('prop:'+pth);
+      const P0=pp(S,pth);
+      if(op==='=')return[`setProperty(${P0}, ${rhs})`];
+      return[`setProperty(${P0}, getProperty(${P0}) ${op} ${par(rhs)})`];
+    }
+    throw new HxU('assign');
+  }
+  function B(stmts){const L=[];stmts.forEach(s=>S1(s).forEach(x=>L.push('\t'+x)));return L;}
+  function S1(s){
+    try{return S0(s);}catch(err){
+      if(!(err instanceof HxU))throw err;unsup++;
+      const raw=src.slice(s.ps,s.pe).replace(/\s+/g,' ').trim().slice(0,140);
+      return['-- hx (не переведено): '+raw];
+    }
+  }
+  function S0(s){
+    switch(s.k){
+      case'Nop':return[];
+      case'Block':return s.flat?s.b.flatMap(S1):['do',...B(s.b),'end'];
+      case'Var':{
+        const rawKind=s.init?null:null;let c='nil',k=hxKindOf(null,s.ty);
+        if(s.init){if(s.init.k==='New')throw new HxU('new');const x=X(s.init);c=x[0];if(x[1]!=='unk'&&x[1]!=='nil')k=x[1];else if(k==='unk')k=x[1];}
+        scopes[scopes.length-1].set(s.n,k);
+        return[s.init?`local ${lid(s.n)} = ${c}`:`local ${lid(s.n)}`];}
+      case'Expr':{
+        const e=s.e;
+        if(e.k==='Call'&&e.f.k==='Member'){const{root,path}=flat(e.f);if(root.k==='Id'&&root.n==='FlxTween'&&path[0]==='tween'&&look('FlxTween')===undefined)return tweenLines(e);}
+        if(e.k==='Assign'){
+          const r=X(e.r)[0];if(e.r.k==='New')throw new HxU('new');
+          return setLines(e.l,r,e.op==='='?'=':e.op[0]);}
+        if(e.k==='Inc'){return setLines(e.e,'1',e.op==='++'?'+':'-');}
+        const[c]=X(e);return c?[c]:[];}
+      case'If':{
+        const[c]=X(s.c);const L=['if '+c+' then',...B(s.th)];
+        let el=s.el;
+        while(el&&el.length===1&&el[0].k==='If'){const[c2]=X(el[0].c);L.push('elseif '+c2+' then',...B(el[0].th));el=el[0].el;}
+        if(el&&el.length)L.push('else',...B(el));
+        L.push('end');return L;}
+      case'For':{
+        scopes.push(new Map());let L;
+        try{
+          if(s.it.k==='Range'){const[a]=X(s.it.a),[b]=X(s.it.b);scopes[scopes.length-1].set(s.v,'num');L=[`for ${lid(s.v)} = ${a}, ${b} - 1 do`,...B(s.b),'end'];}
+          else{const[c,k]=X(s.it);if(k!=='arr'&&k!=='spr_arr'&&k!=='unk')throw new HxU('for');scopes[scopes.length-1].set(s.v,k==='spr_arr'?'sprite':'unk');L=[`for _, ${lid(s.v)} in ipairs(${c}) do`,...B(s.b),'end'];}
+        }finally{scopes.pop();}
+        return L;}
+      case'While':{const[c]=X(s.c);return[`while ${c} do`,...B(s.b),'end'];}
+      case'Switch':{
+        const[c]=X(s.e),t='_sw'+(++swc);const L=[`local ${t} = ${c}`];let first=true;
+        s.cases.filter(x=>x.vals).forEach(cs=>{
+          const cond=cs.vals.map(v=>`${t} == ${X(v)[0]}`).join(' or ');
+          L.push((first?'if ':'elseif ')+cond+' then',...B(cs.b));first=false;});
+        const d=s.cases.find(x=>!x.vals);
+        if(d){if(first)L.push('do',...B(d.b),'end');else L.push('else',...B(d.b),'end');}else if(!first)L.push('end');
+        return['do',...L.map(x=>'\t'+x),'end'];}
+      case'Return':return s.e?['do return '+X(s.e)[0]+' end']:['do return end'];
+      case'Break':return['break'];
+      case'Continue':throw new HxU('continue');
+    }
+    return[];
+  }
+  function fnLines(fn,hookNames){
+    scopes.length=0;scopes.push(new Map());
+    fn.params.forEach(p=>scopes[0].set(p.n,hxKindOf(null,p.ty)));
+    const L=[];
+    if(hookNames){const p0=fn.params[0];
+      if(p0&&(/Event/.test(p0.ty||'')||(['event','e','evt','ev'].includes(p0.n)&&hookNames[0]!=='elapsed'&&hookNames[0]!=='curBeat'&&hookNames[0]!=='curStep'))){scopes[0].set(p0.n,'event');}
+      hookNames.forEach((ln,i)=>{const p=fn.params[i];if(p&&p.n!==ln&&!(i===0&&scopes[0].get(p.n)==='event'))L.push(`local ${lid(p.n)} = ${ln}`);});}
+    L.push(...fn.body.flatMap(S1));
+    return L;
+  }
+  // что нужно переводить: коллбеки + функции, на которые они ссылаются
+  const hooks={},helpers=new Set(),queue=[];
+  prog.funcs.forEach(f=>{if(HXHOOK[f.name])queue.push(f);});
+  const seen=new Set(queue);
+  while(queue.length){const f=queue.pop();hxWalk(f.body,n=>{if(n.k==='Call'&&n.f.k==='Id'&&funcsBy.has(n.f.n)&&!HXHOOK[n.f.n]&&!HXCREATE.includes(n.f.n)){helpers.add(n.f.n);funcsBy.get(n.f.n).forEach(g=>{if(!seen.has(g)){seen.add(g);queue.push(g);}});}});}
+  const used=new Set();
+  const globalNames=new Set(prog.vars.map(v=>v.n));
+  const mark=f=>hxWalk(f.body,n=>{if(n.k==='Id'&&globalNames.has(n.n))used.add(n.n);});
+  const HA={onUpdate:['elapsed'],onBeatHit:['curBeat'],onStepHit:['curStep'],onSectionHit:['curSection'],onEvent:['name','value1','value2']};
+  const hookNames=[];
+  prog.funcs.forEach(f=>{
+    const h=HXHOOK[f.name];if(!h)return;
+    mark(f);const body=fnLines(f,HA[h]);
+    (hooks[h]=hooks[h]||[]).push(body.join('\n'));hookNames.push(f.name);
+  });
+  const helperText=[];
+  helpers.forEach(n=>funcsBy.get(n).forEach(f=>{mark(f);const body=fnLines(f,null);helperText.push(`function ${lid(f.name)}(${f.params.map(p=>lid(p.n)).join(', ')})`,...body.map(x=>'\t'+x),'end','');}));
+  // повторный проход: глобалы, упомянутые только в helper
+  const top=[];
+  prog.vars.forEach(v=>{if(used.has(v.n))top.push(`local ${lid(v.n)} = ${hxLit(run.G.get(v.n))}`);});
+  if(helperText.length){top.push('',...helperText);}
+  const hk={};Object.keys(hooks).forEach(h=>{hk[h]=hooks[h].map(t=>'do\n'+t.split('\n').map(x=>'\t'+x).join('\n')+'\nend').join('\n');});
+  return{top:top.join('\n'),hooks:hk,unsup,notes,hookNames,helpers:[...helpers]};
+}
+
+/* ================= hscript (.hx) → объекты + Lua; настройки из Psych json; UI спрайтмапов ================= */
+function applyPsychJson(S,j){
+  const num=(v,d)=>(typeof v==='number'&&isFinite(v))?v:d,pair=(a,d)=>Array.isArray(a)&&a.length>=2?[num(a[0],d[0]),num(a[1],d[1])]:d;
+  S.zoom=num(j.defaultZoom,S.zoom);S.pixel=!!j.isPixelStage;S.hideGF=!!j.hide_girlfriend;S.camSpeed=num(j.camera_speed,S.camSpeed||1);
+  S.bf=pair(j.boyfriend,S.bf);S.gf=pair(j.girlfriend,S.gf);S.dad=pair(j.opponent,S.dad);
+  S.camBF=pair(j.camera_boyfriend,S.camBF);S.camDad=pair(j.camera_opponent,S.camDad);S.camGF=pair(j.camera_girlfriend,S.camGF);
+}
+function cvParseHx(text,notes){
+  const prog=hxParse(text);
+  prog.fails.forEach(f=>notes.push('Функция «'+f.name+'» не разобрана и пропущена: '+f.err));
+  const run=hxExec(prog);
+  if(!run.ran)throw new Error('в скрипте нет функции создания сцены (onLoad / onCreate / onCreatePost)');
+  const em=hxEmit(prog,run,text);
+  const num=c=>typeof c==='number'?(c&0xFFFFFF).toString(16).toUpperCase().padStart(6,'0'):'FFFFFF';
+  let skipped=0,hidden=0;const items=[];
+  run.order.forEach(sp=>{
+    if(!sp.image&&!sp.rect){skipped++;return;}
+    if(sp.alpha===0)hidden++;
+    items.push({solid:!!sp.rect,name:sp.tag,asset:sp.image,base:baseOf(sp.image),rel:relOf(sp.image),color:sp.rect?num(sp.rect.c):'FFFFFF',
+      x:sp.x,y:sp.y,sx:sp.rect?sp.rect.w*sp.sx:sp.sx,sy:sp.rect?sp.rect.h*sp.sy:sp.sy,scrollX:sp.scrX,scrollY:sp.scrY,alpha:sp.alpha,angle:sp.angle,flipX:sp.flipX,aa:sp.aa,blend:sp.blend,
+      front:sp.phase==='front',anims:sp.anims.map(a=>Object.assign({},a)),start:sp.def,dance:0,animType:'sparrow',autoAnim:sp.atlas&&!sp.anims.length,cs:!sp.uh&&(sp.sx!==1||sp.sy!==1),vis:sp.vis});
+  });
+  run.notes.forEach(n=>notes.push(n));em.notes.forEach(n=>notes.push(n));
+  if(skipped)notes.push(skipped+' спрайтов без картинки пропущено');
+  if(run.unkCalls.size)notes.push('Неизвестные функции движка, их вызовы не перенесены: '+[...run.unkCalls].join(', ')+'. В Lua они остались комментариями «hx (не переведено)»');
+  if(em.unsup)notes.push('Не переведено строк кода: '+em.unsup+' (в Lua-эффекте они оставлены комментариями «-- hx (не переведено)», допиши вручную)');
+  if(hidden)notes.push(hidden+' объектов с alpha = 0 (скрыты, пока их не покажет событие из кода)');
+  notes.push('Спрайты, добавленные в onLoad/onCreate, помещены позади персонажей, а из onCreatePost: перед ними');
+  notes.push('Случайные позиции (FlxG.random) зафиксированы одним значением при конвертации; движение в onUpdate переведено в Lua');
+  if(em.hookNames.length)notes.push('Код перенесён в «Lua-эффект»: '+em.hookNames.join(', ')+(em.helpers.length?' + функции '+em.helpers.join(', '):'')+'. Смотри вкладку ✨ Эффекты');
+  let lua=null;
+  if(em.top.trim()||Object.keys(em.hooks).length){lua=newLua({name:'hx: '+String(CV.hxName||'script').replace(/\.hxc?$/i,''),target:'',on:true,params:[],top:em.top,hooks:em.hooks,edit:Object.keys(em.hooks)[0]||'top'});}
+  const nm=String(CV.hxName||'').replace(/\.hxc?$/i,'');
+  return{name:nm||'hx_stage',zoom:1,chars:{},items,fmt:'hscript',lua};
+}
+/* ----- загрузка файлов локации (можно несколько сразу: .hx + .json) ----- */
+function cvAddText(name,t){const f=cvDetect(t,name);if(f==='hscript'){CV.hx=t;CV.hxName=name;}else if(f==='psych'){try{CV.pj=JSON.parse(t.replace(/^﻿/,''));}catch(e){}}else if(f){CV.text=t;}}
+function cvFinish(){CV.fmt=CV.hx?'hscript':CV.text?cvDetect(CV.text):CV.pj?'psych':'';}
+async function cvLoadFiles(fl){
+  CV.hx='';CV.hxName='';CV.pj=null;CV.text='';CV.report=[];CV.file=fl.map(f=>f.name).join(', ');
+  for(const f of fl)cvAddText(f.name,await readFile(f,'text'));
+  cvFinish();renderPanel();toast(CV.fmt?'Формат распознан':'Формат не распознан');
+}
+async function cvRelinkAll(){
+  try{const rep=await cvAnimateLink();if(rep.length)CV.report=(CV.report||[]).concat(rep);}catch(e){toast('Спрайтмап: '+(e&&e.message||e));}
+  cvRelink();
+}
+function animUI(){
+  let h=`<div class="grp"><h3>🧩 Спрайтмап (Adobe Animate)</h3><div class="hint">Выбери сразу все файлы: Animation.json, spritemap1.json, spritemap1.png (и spritemap2…, если есть). Анимации с таймлайна запекаются в обычный PNG + XML, который понимает Psych 0.7.3. Если объект из hx ссылается на такой спрайтмап, нужные анимации запекутся сами.</div><div class="row"><button class="pri" data-a="cvAnim">📦 Загрузить спрайтмап</button></div>`;
+  Object.keys(ANIMS).forEach(k=>{const A=ANIMS[k],T='anim:'+k;let est={frames:0,px:0};try{est=animEstimate(A);}catch(e){}
+    h+=`<div class="act"><div class="row"><b>${esc(A.name)}</b><small>${A.labels.length} анимаций · ${A.fps} fps</small><span class="sp"></span><button class="bad" data-a="animDel" data-n="${esc(k)}">✕</button></div>`;
+    h+=A.labels.map((l,i)=>chk(T,'sel.'+i,A.sel[i],esc(l.n)+' · '+l.DU+' кадр.',1)).join('');
+    h+=`<div class="row"><button data-a="animAll" data-n="${esc(k)}">Все</button><button data-a="animNone" data-n="${esc(k)}">Ничего</button></div>`;
+    h+=num(T,'scale',A.scale,'Масштаб запекания (1 = как в Animate)',.05,1);
+    h+=`<div class="hint">Выбрано кадров: ${est.frames} · ≈ ${R(est.px/1e6,1)} Мпикс${est.px>25e6?' (будет автоматически уменьшено)':''}${A.rotated?' · ⚠ в спрайтмапе есть повёрнутые спрайты, они могут отрисоваться неверно':''}</div>`;
+    h+=`<div class="row"><button class="pri" data-a="animBake" data-n="${esc(k)}">🔨 Собрать PNG+XML и добавить на сцену</button></div></div>`;});
+  return h+'</div>';
+}
+Object.assign(ACT,{
+  cvAnim(){$('#fAnim').value='';$('#fAnim').click();},
+  animDel(d){delete ANIMS[d.n];renderPanel();},
+  animAll(d){const A=ANIMS[d.n];if(A){A.sel=A.sel.map(()=>true);renderPanel();}},
+  animNone(d){const A=ANIMS[d.n];if(A){A.sel=A.sel.map(()=>false);renderPanel();}},
+  async animBake(d){
+    const A=ANIMS[d.n];if(!A)return;const idx=A.labels.map((_,i)=>i).filter(i=>A.sel[i]);
+    if(!idx.length)return toast('Отметь анимации, которые нужно собрать');
+    toast('Собираю PNG…');await new Promise(r=>setTimeout(r,30));
+    try{
+      const res=await animBake(A,idx);let o=P.objects.find(x=>x.image===res.name);
+      if(!o){o=newObj({tag:uniqTag(A.name),image:res.name,animated:true,x:R(res.ox,1),y:R(res.oy,1),sx:R(1/res.f,4),sy:R(1/res.f,4)});P.objects.push(o);}
+      o.anims=animAnimsFor(A,res);o.defAnim=o.anims[0].name;
+      SEL=o.id;commit();invalidate();tab='props';setTab();
+      toast('Готово: '+res.frames+' кадров'+(res.f<.999?', уменьшено до '+Math.round(res.f*100)+'%':''));
+    }catch(e){toast('Ошибка: '+(e&&e.message||e));}
+  }
+});
+$('#fAnim').addEventListener('change',async e=>{
+  if(!e.target.files.length)return;
+  try{const A=await animLoadFiles(e.target.files);toast('Спрайтмап загружен: '+A.name+' ('+A.labels.length+' анимаций)');
+    const rep=await cvAnimateLink();if(rep.length){CV.report=(CV.report||[]).concat(rep);commit();invalidate();}}
+  catch(err){toast('Не удалось: '+(err&&err.message||err));}
+  renderPanel();
+});
 
 (async function init(){
   let d=null;try{const s=await dbGet('proj');if(s)d=JSON.parse(s);}catch(e){}
