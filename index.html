@@ -1154,8 +1154,11 @@ async function cvAutoImages(){
     let i=low.findIndex(f=>/\.(png|jpe?g|webp)$/.test(f)&&f.replace(/\.[^.]+$/,'')===(base+'images/'+rel).toLowerCase());
     if(i<0)i=low.findIndex(f=>f.replace(/\.[^.]+$/,'').endsWith('/'+rel));
     if(i<0)i=low.findIndex(f=>f.replace(/\.[^.]+$/,'').split('/').pop()===b);
-    if(i<0){nf.add(o.srcRel||o.srcAsset);continue;}
-    const path=imgs[i];
+    let path=i>=0?imgs[i]:null;
+    if(!path){const rr=String(o.srcRel||o.srcAsset);for(const ext of ['png','jpg','webp']){const pp=base+'images/'+rr+'.'+ext;try{await fp.readFile({tree:TARGET.tree,path:pp});path=pp;break;}catch(e){}}
+      if(path&&!set.has(path.toLowerCase())){set.add(path.toLowerCase());all.push(path);imgs.push(path);low.push(path.toLowerCase());}
+      const xx=path&&path.replace(/\.[^.]+$/,'.xml');if(xx){try{await fp.readFile({tree:TARGET.tree,path:xx});set.add(xx.toLowerCase());all.push(xx);}catch(e){}}}
+    if(!path){nf.add(o.srcRel||o.srcAsset);continue;}
     if(!done[path]){
       let name=cleanName(path.split('/').pop()),k=2;while(P.images[name]&&P.images[name].src&&P.images[name].src!==path)name=noExt(cleanName(path.split('/').pop()))+'_'+(k++)+'.'+path.split('.').pop();
       const r=await fp.readFile({tree:TARGET.tree,path});
@@ -1173,8 +1176,14 @@ async function cvAutoImages(){
     for(const o of unl){
       const rel=String(o.srcRel||o.srcAsset).toLowerCase(),b=String(o.srcAsset).toLowerCase();
       const d=dirs.find(f=>{const dir=f.replace(/\/[^/]*$/,'').toLowerCase();return dir===(base+'images/'+rel).toLowerCase()||dir.endsWith('/'+rel)||dir.split('/').pop()===b;});
-      if(!d||loaded.has(d))continue;loaded.add(d);
-      const dir=d.replace(/\/[^/]*$/,'')+'/',files=all.filter(f=>f.startsWith(dir)&&!f.slice(dir.length).includes('/'));
+      let dir,files;
+      if(d){if(loaded.has(d))continue;loaded.add(d);dir=d.replace(/\/[^/]*$/,'')+'/';files=all.filter(f=>f.startsWith(dir)&&!f.slice(dir.length).includes('/'));}
+      else{
+        const rr=String(o.srcRel||o.srcAsset),dp=base+'images/'+rr+'/';if(loaded.has(dp))continue;
+        try{const lr=await fp.listFiles({tree:TARGET.tree,path:base+'images/'+rr,depth:0});const ff=(lr.files||[]).filter(f=>f.startsWith(dp));
+          if(ff.some(f=>/animation\.json$/i.test(f))){loaded.add(dp);dir=dp;files=ff;}}catch(e){}
+        if(!dir)continue;
+      }
       let animText='';const maps=[];
       for(const jf of files.filter(f=>/\.json$/i.test(f))){
         const t=b64Text((await fp.readFile({tree:TARGET.tree,path:jf})).data);let jo=null;try{jo=JSON.parse(t.replace(/^\uFEFF/,''));}catch(e){continue;}
@@ -1313,18 +1322,18 @@ async function animBake(A,labelIdx,opt){
   if(fr.length>1500)throw new Error('слишком много кадров ('+fr.length+'): выбери меньше анимаций');
   fr.forEach(x=>{x.b=animBBox(A,x.t);});
   const ok=fr.filter(x=>x.b);if(!ok.length)throw new Error('в выбранных анимациях нет картинок');
-  const MAXPX=25e6;let W=4096,H=0,pos;
+  const MAXPX=16e6;let W=4096,H=0,pos;
   for(let tries=0;tries<12;tries++){
     ok.forEach(x=>{x.x0=Math.floor(x.b.x*f)-1;x.y0=Math.floor(x.b.y*f)-1;x.w=Math.ceil((x.b.x+x.b.w)*f)+1-x.x0;x.h=Math.ceil((x.b.y+x.b.h)*f)+1-x.y0;});
     const area=ok.reduce((s,x)=>s+(x.w+2)*(x.h+2),0);
     if(area>MAXPX){f*=Math.sqrt(MAXPX/area)*.97;continue;}
     let cx=0,cy=0,rh=0;ok.forEach(x=>{if(cx+x.w+2>W){cx=0;cy+=rh+2;rh=0;}x.px=cx;x.py=cy;cx+=x.w+2;rh=Math.max(rh,x.h);});
     H=cy+rh+2;
-    if(H>8192){f*=.85;continue;}
+    if(H>4096){f*=.85;continue;}
     pos=true;break;
   }
   if(!pos)throw new Error('не удалось уложить кадры в текстуру: выбери меньше анимаций');
-  let Hp=1;while(Hp<H)Hp*=2;Hp=Math.min(Hp,8192);H=Math.max(H,1);
+  let Hp=1;while(Hp<H)Hp*=2;Hp=Math.min(Hp,4096);H=Math.max(H,1);
   const cv=document.createElement('canvas');cv.width=W;cv.height=H;const ctx=cv.getContext('2d');ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality='high';
   ok.forEach(x=>{
     ctx.save();ctx.beginPath();ctx.rect(x.px,x.py,x.w,x.h);ctx.clip();
